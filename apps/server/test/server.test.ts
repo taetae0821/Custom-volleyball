@@ -183,4 +183,50 @@ describe('게임 서버', () => {
     const joined = await call<RoomView>((k) => a2.emit('room:join', room.code, k));
     expect(joined.members[0]?.connected).toBe(true);
   });
+
+  it('끊긴 사이 경기가 끝나면 돌아왔을 때 결과를 받는다', async () => {
+    await boot({ graceMs: 5000 });
+    const { a, b, sb } = await startPvp();
+    b.disconnect();
+    await once(a, 'game:peer');
+    const ended = once(a, 'game:end');
+    await call((k) => a.emit('room:leave', k));
+    await ended;
+    const { port } = server.http.address() as AddressInfo;
+    const b2: Client = io(`http://127.0.0.1:${port}`, { auth: { token: 'test:bob' }, transports: ['websocket'], forceNew: true });
+    clients.push(b2);
+    const e = await once<MatchEndPayload>(b2, 'game:end');
+    expect(e.match).toMatchObject({ id: sb.matchId, winner: 1, reason: 'forfeit' });
+    expect(e.reward?.coins).toBe(1200);
+  });
+
+  it('입장 처리 중 방이 사라지면 입장을 거절한다', async () => {
+    await boot();
+    const [a, b] = await Promise.all([connect('alice'), connect('bob')]);
+    const room = await call<RoomView>((k) => a.emit('room:create', settings(), k));
+    const load = gateway.loadTeam.bind(gateway);
+    gateway.loadTeam = async (uid, g) => { await new Promise((r) => setTimeout(r, 200)); return load(uid, g); };
+    const joining = expect(call((k) => b.emit('room:join', room.code, k))).rejects.toThrow('찾을 수 없습니다');
+    await new Promise((r) => setTimeout(r, 50));
+    await call((k) => a.emit('room:leave', k));
+    await joining;
+    await call<RoomView>((k) => b.emit('room:create', settings(), k));
+  });
+
+  it('종료할 때 저장 중인 경기 결과를 기다린다', async () => {
+    await boot();
+    const { a } = await startPvp();
+    const save = gateway.saveMatch.bind(gateway);
+    gateway.saveMatch = async (m, f) => { await new Promise((r) => setTimeout(r, 300)); return save(m, f); };
+    await call((k) => a.emit('room:leave', k));
+    await server.close();
+    expect(gateway.matches.size).toBe(1);
+  });
+
+  it('상태 확인 주소는 Cloud Run 예약 경로(z 로 끝남)를 피한다', async () => {
+    await boot();
+    const { port } = server.http.address() as AddressInfo;
+    const res = await fetch(`http://127.0.0.1:${port}/health`);
+    expect(await res.json()).toMatchObject({ ok: true });
+  });
 });

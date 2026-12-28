@@ -1,7 +1,8 @@
-import { expect, test, type Browser, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page, type WebSocketRoute } from '@playwright/test';
 
-async function signUp(browser: Browser, name: string): Promise<Page> {
+async function signUp(browser: Browser, name: string, setup?: (p: Page) => Promise<void>): Promise<Page> {
   const page = await (await browser.newContext()).newPage();
+  await setup?.(page);
   page.on('pageerror', (e) => { throw e; });
   await page.goto('/');
   await page.getByText('게스트로 시작').click();
@@ -78,12 +79,13 @@ test('스카우트와 직접 영입, 자동 편성 저장', async ({ browser }) 
 });
 
 test('AI 대전은 서버에서 진행되고 조작이 반영된다', async ({ browser }) => {
+  test.setTimeout(120_000); // 랠리에 따라 내 서브 차례가 40초 넘게 걸리기도 한다
   const p = await signUp(browser, '도전감독');
   await p.getByRole('button', { name: 'AI 대전' }).click();
   await p.getByRole('button', { name: '경기 시작' }).click();
   await expect(p.locator('.score')).toBeVisible();
   // 내 서브 차례가 되면 힘을 모아 서브한다
-  await expect(p.locator('.cue-serveCharge')).toBeVisible({ timeout: 45_000 });
+  await expect(p.locator('.cue-serveCharge')).toBeVisible({ timeout: 90_000 });
   await p.mouse.move(640, 300);
   await p.mouse.down();
   await expect(p.locator('.power')).toBeVisible();
@@ -91,4 +93,34 @@ test('AI 대전은 서버에서 진행되고 조작이 반영된다', async ({ b
   await expect(p.locator('.power')).toBeHidden();
   await p.keyboard.press('Tab');
   await expect(p.getByRole('dialog', { name: '선수 교체' })).toBeVisible();
+});
+
+test('코드 입장 후 회선이 끊긴 사이 경기가 끝나도, 다시 연결되면 결과 화면으로 간다', async ({ browser }) => {
+  let blocked = false;
+  const open = new Set<WebSocketRoute>();
+  const [a, b] = await Promise.all([signUp(browser, '남은감독'), signUp(browser, '끊긴감독', (p) => p.routeWebSocket(/socket\.io/, async (ws) => {
+    if (blocked) { await ws.close(); return; }
+    ws.connectToServer(); open.add(ws);
+  }))]);
+  await a.getByRole('link', { name: '멀티플레이' }).click();
+  await a.getByRole('button', { name: '방 만들기' }).click();
+  await a.getByRole('button', { name: '만들기', exact: true }).click();
+  const code = (await a.locator('.room-foot .code').innerText()).slice(0, 6);
+  await b.getByRole('link', { name: '멀티플레이' }).click();
+  await b.getByLabel('방 코드로 입장').fill(code);
+  await b.getByRole('button', { name: '입장', exact: true }).first().click();
+  await b.getByRole('button', { name: '준비 완료' }).click();
+  await a.getByRole('button', { name: '경기 시작' }).click();
+  await Promise.all([a, b].map((p) => expect(p.locator('.score')).toBeVisible()));
+
+  blocked = true;
+  for (const ws of open) await ws.close();
+  await a.waitForTimeout(1000);
+  a.on('dialog', (d) => void d.accept());
+  await a.getByRole('button', { name: /메뉴/ }).click();
+  await a.getByRole('button', { name: '기권하고 나가기' }).click();
+  await expect(a.getByRole('heading', { name: '패배' })).toBeVisible();
+  blocked = false;
+  await expect(b.getByRole('heading', { name: '승리' })).toBeVisible({ timeout: 15_000 });
+  await expect.poll(() => coins(b)).toBe(13_200);
 });

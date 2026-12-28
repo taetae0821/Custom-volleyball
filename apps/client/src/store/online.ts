@@ -18,16 +18,19 @@ interface OnlineStore {
 }
 export const useOnline = create<OnlineStore>(() => ({ link: 'offline', room: null, rtts: {}, result: null, error: null }));
 
-const url: string = import.meta.env.VITE_GAME_SERVER_URL || (import.meta.env.DEV ? 'http://localhost:8787' : '');
+const url: string = import.meta.env.VITE_GAME_SERVER_URL || (import.meta.env.DEV ? `http://${window.location.hostname}:8787` : '');
 let socket: GameSocket | null = null;
 let go: (path: string) => void = () => {};
 export const setNavigator = (fn: (path: string) => void): void => { go = fn; };
 
 export function connect(): void {
-  if (socket || !url) return;
+  if (socket) return;
+  if (!url) { useOnline.setState({ error: '게임 서버 주소가 설정되지 않아 멀티플레이를 할 수 없습니다.' }); return; }
   useOnline.setState({ link: 'connecting', error: null });
   const s: GameSocket = io(url, {
-    transports: ['websocket'], reconnectionDelay: 500, reconnectionDelayMax: 4000,
+    transports: ['websocket'], reconnectionDelay: 500, reconnectionDelayMax: 2000,
+    // 회선이 막힌 동안 시작한 연결 시도는 응답 없이 멈춘다. 기본값 20초면 재접속 유예(45초)의 절반을 잃는다
+    timeout: 7000,
     // 재접속할 때마다 새 토큰을 받는다 (ID 토큰은 1시간 뒤 만료)
     auth: (cb) => { void (auth.currentUser?.getIdToken() ?? Promise.resolve('')).then((token) => cb({ token }), () => cb({ token: '' })); },
   });
@@ -67,7 +70,8 @@ export function connect(): void {
     go('/match');
   });
   s.on('game:peer', ({ uid, connected, graceMs }) => useMatch.setState({ peerAway: connected ? null : { uid, until: Date.now() + graceMs } }));
-  s.on('game:end', (result) => {
+  s.on('game:end', (result, ack) => {
+    ack();
     useOnline.setState({ result });
     void refreshDocs();
     // 마지막 장면과 승리 연출을 잠시 보여준다

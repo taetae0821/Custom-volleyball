@@ -102,7 +102,8 @@ export interface ServerToClient {
   'game:state': (state: MatchState) => void;
   'game:events': (events: SimEvent[]) => void;
   'game:peer': (info: { uid: string; connected: boolean; graceMs: number }) => void;
-  'game:end': (payload: MatchEndPayload) => void;
+  /** 클라이언트는 받는 즉시 ack 한다. ack 가 없으면 재접속할 때 다시 보낸다. */
+  'game:end': (payload: MatchEndPayload, ack: () => void) => void;
   'friend:invited': (info: { fromUid: string; fromName: string; code: string; roomName: string }) => void;
   /** 서버가 RTT 를 재기 위한 핑. 클라이언트는 받는 즉시 ack 한다. */
   'net:ping': (ack: () => void) => void;

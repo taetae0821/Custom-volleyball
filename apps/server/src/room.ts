@@ -2,7 +2,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import type { Server, Socket } from 'socket.io';
 import {
   AWAY_COLORS, buildAiTeam, HOME_COLORS, LOBBY_GRACE_MS, RECONNECT_GRACE_MS, SNAPSHOT_EVERY_TICKS,
-  type ClientToServer, type MatchDoc, type MatchReward, type MatchStartPayload, type MatchTeam, type RoomListItem, type RoomSettings,
+  type ClientToServer, type MatchDoc, type MatchEndPayload, type MatchReward, type MatchStartPayload, type MatchTeam, type RoomListItem, type RoomSettings,
   type RoomView, type ServerToClient,
 } from '@cv/shared';
 import { encodeSnapshot, MatchSim, sanitizeInput, type Side } from '@cv/shared/sim';
@@ -23,6 +23,8 @@ interface Member {
   rtt: number | null;
   assist: boolean;
   dropTimer: NodeJS.Timeout | null;
+  /** 아직 클라이언트가 받았다고 확인하지 않은 경기 결과 */
+  pendingEnd: MatchEndPayload | null;
 }
 
 interface LiveMatch {
@@ -41,6 +43,8 @@ export interface RoomHooks {
   onEmpty: (room: Room) => void;
   onMemberGone: (uid: string) => void;
   log: (msg: string, err?: unknown) => void;
+  /** 결과 저장 작업. 서버는 종료하기 전에 끝나기를 기다린다 */
+  onSaving?: (saving: Promise<unknown>) => void;
   graceMs?: number;
   lobbyGraceMs?: number;
 }
@@ -52,6 +56,7 @@ export class Room {
   private readonly members = new Map<string, Member>();
   private match: LiveMatch | null = null;
   private starting = false;
+  private closed = false;
 
   constructor(readonly code: string, public settings: RoomSettings, private readonly hooks: RoomHooks) {}
 
@@ -89,11 +94,12 @@ export class Room {
     if (this.members.size >= this.capacity) throw new UserError('방이 가득 찼습니다.');
     const loaded = await this.hooks.gateway.loadTeam(uid, this.settings.gender);
     // loadTeam 을 기다리는 동안 상태가 바뀌었을 수 있다
+    if (this.closed) throw new UserError('방을 찾을 수 없습니다. 코드를 확인하세요.');
     if (this.match || this.starting || this.members.size >= this.capacity) throw new UserError('방이 가득 찼습니다.');
     const home = [...this.members.values()].filter((m) => m.side === 0).length;
     this.members.set(uid, {
       uid, name, side: home < this.perSide ? 0 : 1, ready: false, socket, teamName: loaded.team.name, teamOverall: loaded.overall,
-      team: loaded.team, rtt: null, assist: true, dropTimer: null,
+      team: loaded.team, rtt: null, assist: true, dropTimer: null, pendingEnd: null,
     });
     if (!this.hostUid) this.hostUid = uid;
     this.broadcast();
@@ -161,8 +167,17 @@ export class Room {
       this.match.sim.setConnected(m.uid, true);
       this.sendStart(m);
       this.notifyPeer(m.uid, true, 0);
-    }
+    } else this.deliverEnd(m); // 끊긴 사이 끝난 경기의 결과
     this.broadcast();
+  }
+
+  /** 받았다는 확인이 올 때까지 결과를 보관한다. 확인이 없으면 재접속할 때 다시 보낸다. */
+  private deliverEnd(m: Member): void {
+    const payload = m.pendingEnd;
+    if (!payload) return;
+    m.socket?.timeout(5000).emit('game:end', payload, (err: Error | null) => {
+      if (!err && m.pendingEnd === payload) m.pendingEnd = null;
+    });
   }
 
   private notifyPeer(uid: string, connected: boolean, graceMs: number): void {
@@ -256,7 +271,7 @@ export class Room {
       },
     };
     // 시작 처리 도중 끊긴 유저가 있을 수 있다
-    for (const m of list) { if (!m.socket) sim.setConnected(m.uid, false); this.sendStart(m); }
+    for (const m of list) { m.pendingEnd = null; if (!m.socket) sim.setConnected(m.uid, false); this.sendStart(m); }
     this.broadcast();
   }
 
@@ -329,18 +344,12 @@ export class Room {
       startedAt: match.startedAt, endedAt: Date.now(),
     };
     const recipients = [...this.members.values()];
-    let rewards: Record<string, MatchReward> | null = null;
-    // saveMatch 는 멱등이므로 일시적인 장애에는 안전하게 재시도한다
-    for (let i = 0; i < 4 && !rewards; i++) {
-      try { rewards = await this.hooks.gateway.saveMatch(doc, match.forfeitedBy); }
-      catch (e) {
-        this.hooks.log(`saveMatch ${doc.id} attempt ${i + 1} failed`, e);
-        await new Promise((r) => setTimeout(r, 300 * 2 ** i));
-      }
-    }
-    if (!rewards) this.hooks.log(`UNSAVED_MATCH ${JSON.stringify(doc)}`);
+    const saving = this.save(doc, match.forfeitedBy);
+    this.hooks.onSaving?.(saving);
+    const rewards = await saving;
     for (const m of recipients) {
-      m.socket?.emit('game:end', { match: doc, reward: rewards?.[m.uid] ?? null, saved: rewards !== null });
+      m.pendingEnd = { match: doc, reward: rewards?.[m.uid] ?? null, saved: rewards !== null };
+      this.deliverEnd(m);
     }
     this.disposeMatch();
     for (const m of [...this.members.values()]) {
@@ -350,12 +359,26 @@ export class Room {
     if (this.members.size > 0) this.broadcast();
   }
 
+  /** saveMatch 는 멱등이므로 일시적인 장애에는 안전하게 재시도한다 */
+  private async save(doc: MatchDoc, forfeitedBy: string | null): Promise<Record<string, MatchReward> | null> {
+    for (let i = 0; i < 4; i++) {
+      try { return await this.hooks.gateway.saveMatch(doc, forfeitedBy); }
+      catch (e) {
+        this.hooks.log(`saveMatch ${doc.id} attempt ${i + 1} failed`, e);
+        if (i < 3) await new Promise((r) => setTimeout(r, 300 * 2 ** i));
+      }
+    }
+    this.hooks.log(`UNSAVED_MATCH ${JSON.stringify(doc)}`);
+    return null;
+  }
+
   private disposeMatch(): void {
     this.match?.sim.dispose();
     this.match = null;
   }
 
   dispose(): void {
+    this.closed = true;
     for (const m of this.members.values()) if (m.dropTimer) clearTimeout(m.dropTimer);
     this.disposeMatch();
     this.members.clear();

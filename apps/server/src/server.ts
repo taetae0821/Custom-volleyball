@@ -34,9 +34,11 @@ export async function startGameServer(port: number, opts: ServerOptions): Promis
   const rooms = new Map<string, Room>();
   const roomOf = new Map<string, Room>();
   const online = new Map<string, GameSocket>();
+  const saving = new Set<Promise<unknown>>();
 
   const http = createServer((req, res) => {
-    if (req.url === '/healthz') {
+    // Cloud Run 은 z 로 끝나는 경로(/healthz)를 예약해 두어 컨테이너까지 전달하지 않는다
+    if (req.url === '/health' || req.url === '/healthz') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ ok: true, rooms: rooms.size, online: online.size }));
       return;
@@ -51,6 +53,7 @@ export async function startGameServer(port: number, opts: ServerOptions): Promis
     gateway: opts.gateway, log, graceMs: opts.graceMs, lobbyGraceMs: opts.lobbyGraceMs,
     onEmpty: (r) => { rooms.delete(r.code); r.dispose(); },
     onMemberGone: (uid) => { roomOf.delete(uid); },
+    onSaving: (p) => { saving.add(p); void p.finally(() => saving.delete(p)); },
   };
 
   const newCode = (): string => {
@@ -198,13 +201,16 @@ export async function startGameServer(port: number, opts: ServerOptions): Promis
   }, 1000 / 120);
 
   await new Promise<void>((resolve) => http.listen(port, resolve));
+  let closing: Promise<void> | null = null;
   return {
     http, io, rooms,
-    close: async () => {
+    close: () => closing ??= (async () => {
       clearInterval(loop);
+      // 저장 중인 결과를 잃지 않게 기다린다. Cloud Run 은 SIGTERM 10초 뒤 강제 종료한다
+      if (saving.size > 0) await Promise.race([Promise.allSettled([...saving]), new Promise((r) => setTimeout(r, 8000))]);
       await io.close();
       for (const r of rooms.values()) r.dispose();
       rooms.clear();
-    },
+    })(),
   };
 }
