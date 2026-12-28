@@ -1,0 +1,7 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // 사용 권한이 확인된 선수 사진만 관리자가 업로드한다
+    match /player-photos/{file=**} { allow read: if request.auth != null; allow write: if false; }
+  }
+}
