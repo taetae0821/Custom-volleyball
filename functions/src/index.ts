@@ -11,7 +11,8 @@ import {
 
 if (getApps().length === 0) initializeApp();
 const db = getFirestore();
-setGlobalOptions({ region: 'asia-northeast3', maxInstances: 20 });
+// 함수마다 적용된다. 비용 폭주와 새 프로젝트의 CPU 할당량 초과를 막기 위해 낮게 둔다 (인스턴스 1개가 동시 요청 80개 처리)
+setGlobalOptions({ region: 'asia-northeast3', maxInstances: 5 });
 
 // ── 입력 검증 ──
 const requireUid = (req: CallableRequest<unknown>): string => {
