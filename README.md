@@ -18,6 +18,7 @@ npm run dev
 에뮬레이터, 가상 선수 데이터, 게임 서버, 클라이언트가 한 번에 준비됩니다. `Ctrl+C`로 모두 종료되며, 데이터는 `.emulator-data/`에 남습니다.
 
 혼자서 1대1을 시험하려면 일반 창과 시크릿 창에서 각각 게스트로 시작하세요.
+같은 공유기의 다른 컴퓨터와 시험하려면 `npm run dev:lan`을 실행하고 출력된 주소를 여세요. 인터넷으로 친구와 하려면 [배포](docs/DEPLOYMENT.md)가 필요합니다.
 
 ## 조작법
 
@@ -63,6 +64,6 @@ tests             Firebase 테스트와 E2E 테스트
 
 - [설계](docs/ARCHITECTURE.md)
 - [배구 규칙과 실제 규칙과의 차이](docs/RULES.md)
-- [배포 전 계정 소유자가 할 일](docs/DEPLOYMENT.md)
+- [배포와 친구 대전 시험](docs/DEPLOYMENT.md)
 - [선수 데이터와 권리](docs/DATA_LICENSING.md)
 - [개발 단계별 현황](docs/STATUS.md)
