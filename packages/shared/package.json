@@ -1,0 +1,5 @@
+{
+  "name": "@cv/shared", "version": "0.1.0", "private": true, "type": "module",
+  "exports": { ".": "./src/index.ts", "./sim": "./src/sim/index.ts" },
+  "dependencies": { "@dimforge/rapier3d-compat": "^0.21.0" }
+}
