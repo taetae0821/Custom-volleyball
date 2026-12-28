@@ -1,0 +1,16 @@
+{
+  "name": "@cv/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/main.ts",
+    "build": "esbuild src/main.ts --bundle --platform=node --format=esm --target=node20 --outfile=dist/main.js --external:firebase-admin --external:socket.io --external:@dimforge/rapier3d-compat",
+    "start": "node dist/main.js"
+  },
+  "dependencies": {
+    "@cv/shared": "^0.1.0",
+    "firebase-admin": "^14.7.0",
+    "socket.io": "^4.8.4"
+  }
+}
