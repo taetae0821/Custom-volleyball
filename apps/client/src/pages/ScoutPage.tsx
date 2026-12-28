@@ -4,7 +4,7 @@ import { sound } from '../audio/sound';
 import { CardFilters, useCardFilter } from '../components/CardFilters';
 import { PlayerCard, StatBars } from '../components/PlayerCard';
 import { Button, Coin, Empty, GENDER_OPTIONS, Modal, PageHead, Segmented } from '../components/ui';
-import { api, errorText } from '../firebase/client';
+import { newRequestId, api, errorText } from '../firebase/client';
 import { useSession } from '../store/session';
 import { toast } from '../store/toast';
 
@@ -30,7 +30,7 @@ function Packs() {
   const draw = async (packId: PackId) => {
     setBusy(packId);
     const key = `${packId}-${gender}`;
-    if (pending.current?.key !== key) pending.current = { key, id: crypto.randomUUID() };
+    if (pending.current?.key !== key) pending.current = { key, id: newRequestId() };
     try {
       const r = await api.scoutPlayer({ packId, gender, requestId: pending.current.id });
       pending.current = null;
@@ -73,7 +73,7 @@ function Market() {
   const [pick, setPick] = useState<PlayerCardDoc | null>(null);
   const [requestId, setRequestId] = useState(''); const [busy, setBusy] = useState(false);
   const [limit, setLimit] = useState(40);
-  const open = (c: PlayerCardDoc) => { setPick(c); setRequestId(crypto.randomUUID()); };
+  const open = (c: PlayerCardDoc) => { setPick(c); setRequestId(newRequestId()); };
   const sign = async () => {
     if (!pick) return;
     setBusy(true);

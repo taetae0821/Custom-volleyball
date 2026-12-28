@@ -22,10 +22,12 @@ export const db = initializeFirestore(app, usingEmulator ? {} : { localCache: pe
 export const lite = getLite(app);
 const functions = getFunctions(app, 'asia-northeast3');
 if (usingEmulator) {
-  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
-  connectFirestoreEmulator(db, '127.0.0.1', 8080);
-  connectLiteEmulator(lite, '127.0.0.1', 8080);
-  connectFunctionsEmulator(functions, '127.0.0.1', 5001);
+  // 같은 공유기의 다른 컴퓨터에서 접속하면 (npm run dev:lan) 페이지를 연 주소에 에뮬레이터도 있다
+  const host = window.location.hostname === 'localhost' ? '127.0.0.1' : window.location.hostname;
+  connectAuthEmulator(auth, `http://${host}:9099`, { disableWarnings: true });
+  connectFirestoreEmulator(db, host, 8080);
+  connectLiteEmulator(lite, host, 8080);
+  connectFunctionsEmulator(functions, host, 5001);
 }
 
 /** 실시간 구독과 별개로 서버의 현재 문서를 읽는다. 없으면 undefined */
@@ -51,6 +53,9 @@ export const api = {
   sendFriendRequest: call<{ friendCode: string }, { status: 'pending' | 'accepted' }>('sendFriendRequest'),
   respondFriend: call<{ friendshipId: string; accept: boolean }, { ok: true }>('respondFriend'),
 };
+
+/** crypto.randomUUID 는 HTTPS 와 localhost 에서만 있어, 같은 공유기에서 http 로 접속한 경우를 위해 직접 만든다 */
+export const newRequestId = (): string => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('');
 
 const MESSAGES: Record<string, string> = {
   'auth/invalid-email': '이메일 형식이 올바르지 않습니다.',

@@ -1,7 +1,8 @@
 /** 에뮬레이터 → 시드 → 게임 서버 + 클라이언트를 순서대로 띄운다. Ctrl+C 로 모두 종료 */
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
+import { networkInterfaces } from 'node:os';
 
 const children = [];
 let stopping = false;
@@ -48,12 +49,23 @@ if (busy.length) { console.error(`[dev] 이미 사용 중인 포트가 있습니
 
 if (spawnSync('npm', ['run', 'build:functions'], { stdio: 'inherit' }).status !== 0) process.exit(1);
 const data = '.emulator-data';
-run('emulators', bin('firebase'), ['emulators:start', '--project', 'demo-volleyball', '--only', 'auth,firestore,functions,storage', `--export-on-exit=${data}`, ...(existsSync(data) ? [`--import=${data}`] : [])]);
+// --lan: 같은 공유기의 다른 컴퓨터가 접속할 수 있게 모든 주소에서 받는다. 에뮬레이터는 인증 없이 열리므로 믿을 수 있는 네트워크에서만 쓴다
+const lan = process.argv.includes('--lan');
+let config = 'firebase.json';
+if (lan) {
+  const c = JSON.parse(readFileSync(config, 'utf8'));
+  for (const e of Object.values(c.emulators)) if (typeof e === 'object') e.host = '0.0.0.0';
+  config = '.firebase-lan.json';
+  writeFileSync(config, JSON.stringify(c));
+  process.env.CLIENT_ORIGINS = '*';
+}
+run('emulators', bin('firebase'), ['emulators:start', '--config', config, '--project', 'demo-volleyball', '--only', 'auth,firestore,functions,storage', `--export-on-exit=${data}`, ...(existsSync(data) ? [`--import=${data}`] : [])]);
 try {
   await Promise.all([waitFor(8080, 'Firestore'), waitFor(9099, 'Auth'), waitFor(5001, 'Functions')]);
   if (spawnSync(bin('tsx'), ['scripts/seed.ts'], { stdio: 'inherit' }).status !== 0) throw new Error('시드에 실패했습니다.');
   run('server', 'npm', ['run', 'dev:server']);
-  run('client', 'npm', ['run', 'dev:client']);
+  run('client', 'npm', ['run', 'dev', '-w', '@cv/client', ...(lan ? ['--', '--host'] : [])]);
   await Promise.all([waitFor(5173, '클라이언트'), waitFor(8787, '게임 서버'), waitForFunctions()]);
   console.log('\n[dev] 준비 완료 → http://localhost:5173  (에뮬레이터 UI: http://localhost:4000)\n');
+  if (lan) for (const i of Object.values(networkInterfaces()).flat()) if (i.family === 'IPv4' && !i.internal) console.log(`[dev] 다른 컴퓨터에서 접속 → http://${i.address}:5173`);
 } catch (e) { console.error(`[dev] ${e.message}`); stop(1); }
