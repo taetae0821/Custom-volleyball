@@ -1,0 +1,71 @@
+import { initializeApp } from 'firebase/app';
+import { connectAuthEmulator, getAuth } from 'firebase/auth';
+import { connectFirestoreEmulator, initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore';
+import { collection as liteCollection, connectFirestoreEmulator as connectLiteEmulator, doc as liteDoc, getDoc as getLiteDoc, getDocs as getLiteDocs, getFirestore as getLite } from 'firebase/firestore/lite';
+import { connectFunctionsEmulator, getFunctions, httpsCallable } from 'firebase/functions';
+import type { LineupInput } from '@cv/shared';
+
+const env = import.meta.env;
+const projectId: string = env.VITE_FIREBASE_PROJECT_ID || (env.DEV ? 'demo-volleyball' : '');
+/** 운영 빌드에 Firebase 설정이 없으면 온라인 기능을 막고 연습 경기만 제공한다. */
+export const firebaseReady = projectId !== '';
+export const usingEmulator = projectId.startsWith('demo-');
+
+const app = initializeApp({
+  apiKey: env.VITE_FIREBASE_API_KEY || 'demo', projectId: projectId || 'unconfigured',
+  authDomain: env.VITE_FIREBASE_AUTH_DOMAIN || undefined, storageBucket: env.VITE_FIREBASE_STORAGE_BUCKET || undefined, appId: env.VITE_FIREBASE_APP_ID || undefined,
+});
+export const auth = getAuth(app);
+// 에뮬레이터는 재시작하면 데이터가 초기화되므로 영구 캐시를 쓰지 않는다
+export const db = initializeFirestore(app, usingEmulator ? {} : { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
+// 실시간 스트림을 거치지 않는 REST 읽기 전용 인스턴스
+export const lite = getLite(app);
+const functions = getFunctions(app, 'asia-northeast3');
+if (usingEmulator) {
+  connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
+  connectFirestoreEmulator(db, '127.0.0.1', 8080);
+  connectLiteEmulator(lite, '127.0.0.1', 8080);
+  connectFunctionsEmulator(functions, '127.0.0.1', 5001);
+}
+
+/** 실시간 구독과 별개로 서버의 현재 문서를 읽는다. 없으면 undefined */
+export const readFresh = async (path: string): Promise<unknown> => (await getLiteDoc(liteDoc(lite, path))).data();
+/** 바뀌지 않는 목록(카탈로그)을 한 번에 읽는다 */
+export const readAll = async (path: string): Promise<unknown[]> => (await getLiteDocs(liteCollection(lite, path))).docs.map((d) => d.data());
+
+let afterWrite: () => Promise<void> = async () => {};
+/** 서버 쓰기가 끝난 뒤 실행할 동작 (세션 스토어가 프로필/라인업을 다시 읽는다) */
+export const setAfterWrite = (fn: () => Promise<void>): void => { afterWrite = fn; };
+const call = <I, O>(name: string) => async (data: I): Promise<O> => {
+  const { data: out } = await httpsCallable<I, O>(functions, name)(data);
+  await afterWrite();
+  return out;
+};
+export const api = {
+  createProfile: call<{ displayName: string; gender: 'M' | 'F' }, { ok: true }>('createProfile'),
+  updateProfile: call<{ displayName: string }, { ok: true }>('updateProfile'),
+  claimDaily: call<Record<string, never>, { coins: number; balance: number }>('claimDaily'),
+  signPlayer: call<{ cardId: string; requestId: string }, { cardId: string; balance: number }>('signPlayer'),
+  scoutPlayer: call<{ packId: string; gender: 'M' | 'F'; requestId: string }, { cardId: string; duplicate: boolean; refund: number; balance: number }>('scoutPlayer'),
+  saveLineup: call<LineupInput, { ok: true; warnings: string[] }>('saveLineup'),
+  sendFriendRequest: call<{ friendCode: string }, { status: 'pending' | 'accepted' }>('sendFriendRequest'),
+  respondFriend: call<{ friendshipId: string; accept: boolean }, { ok: true }>('respondFriend'),
+};
+
+const MESSAGES: Record<string, string> = {
+  'auth/invalid-email': '이메일 형식이 올바르지 않습니다.',
+  'auth/email-already-in-use': '이미 가입된 이메일입니다. 로그인해 주세요.',
+  'auth/weak-password': '비밀번호는 6자 이상이어야 합니다.',
+  'auth/missing-password': '비밀번호를 입력하세요.',
+  'auth/invalid-credential': '이메일 또는 비밀번호가 맞지 않습니다.',
+  'auth/user-not-found': '이메일 또는 비밀번호가 맞지 않습니다.',
+  'auth/wrong-password': '이메일 또는 비밀번호가 맞지 않습니다.',
+  'auth/too-many-requests': '시도가 너무 많습니다. 잠시 후 다시 시도하세요.',
+  'auth/network-request-failed': '인증 서버에 연결할 수 없습니다.',
+  'functions/internal': '서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요.',
+  'functions/unavailable': '서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요.',
+};
+export function errorText(e: unknown): string {
+  const code = typeof e === 'object' && e !== null && 'code' in e ? String(e.code) : '';
+  return MESSAGES[code] ?? (e instanceof Error ? e.message : '알 수 없는 오류가 발생했습니다.');
+}
