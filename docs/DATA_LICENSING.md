@@ -27,5 +27,5 @@
 ## 데이터 바꾸기
 
 1. `packages/shared/src/domain/roster.ts`의 명단을 고칩니다. 구단은 `catalog.ts`에 있습니다.
-2. `npm test`를 통과한 뒤 `npm run seed`를 다시 실행합니다. 명단에서 빠진 문서는 삭제되고, 카드를 보유한 유저가 있으면 삭제 전에 멈춥니다.
+2. `npm run portraits`로 카드용 3D 상반신 이미지를 다시 만들고, `npm test`를 통과한 뒤 `npm run seed`를 다시 실행합니다. 명단에서 빠진 문서는 삭제되고, 카드를 보유한 유저가 있으면 삭제 전에 멈춥니다.
 3. 허가받은 사진은 관리자가 Storage의 `player-photos/`에 올리고 `photoUrl`에 주소를 넣습니다. 클라이언트 업로드는 규칙으로 막혀 있습니다.

@@ -35,7 +35,8 @@ export function Actor({ side, slot, who, team, gender, frame, kit }: {
   const group = useRef<THREE.Group>(null);
   const rig = useMemo(() => {
     const root = SkeletonUtils.clone(scene);
-    const h = hash(who.id);
+    // 카드 ID 에서 시즌을 떼어 같은 선수는 어느 시즌 카드든 같은 얼굴이 되게 한다
+    const h = hash(who.id.replace(/-\d\d-\d\d$/, ''));
     const libero = who.position === 'L';
     const k: Kit = kit ?? { shirt: libero ? team.accent : team.color, ink: libero ? team.color : team.accent, shorts: libero ? team.color : '#161c2c', number: who.number, name: who.name, team: team.name };
     const style = (STYLES[gender] as string[])[(h >>> 5) % 4];

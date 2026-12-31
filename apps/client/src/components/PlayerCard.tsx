@@ -1,4 +1,4 @@
-import { memo } from 'react';
+import { memo, useState } from 'react';
 import { getCatalog, GRADE_LABEL, grownStats, levelForXp, overallFor, POSITION_LABEL, STAT_KEYS, STAT_LABEL, TRAITS, type PlayerCardDoc, type Stats, type TraitId } from '@cv/shared';
 import { useSession } from '../store/session';
 
@@ -6,10 +6,15 @@ const hash = (s: string): number => { let h = 11; for (const c of s) h = (h * 33
 const SKIN = ['#f0c4a0', '#e6b48c', '#dba67e', '#f3cdb0', '#cf9870'];
 const HAIR = ['#17120f', '#241a14', '#33231a', '#46301f', '#101014'];
 
-/** 실제 얼굴과 무관하게 코드로 그린 초상. 사진은 사용권이 확인된 경우에만 photoUrl 로 들어온다. */
+/** 경기에 나오는 3D 선수의 상반신 이미지 (npm run portraits). 아직 굽지 않은 선수는 그림으로 대신한다. 실제 사진은 사용권이 확인된 경우에만 photoUrl 로 들어온다. */
 export const Portrait = memo(function Portrait({ card }: { card: PlayerCardDoc }) {
+  const src = card.photoUrl ?? `/portraits/${card.playerId}-${card.teamId}.webp`;
+  const [failed, setFailed] = useState('');
+  return failed === src ? <DrawnPortrait card={card} /> : <img src={src} alt="" className="portrait" loading="lazy" decoding="async" onError={() => setFailed(src)} />;
+});
+
+function DrawnPortrait({ card }: { card: PlayerCardDoc }) {
   const team = useSession((s) => s.teams.get(card.teamId)) ?? getCatalog().teams.find((t) => t.id === card.teamId);
-  if (card.photoUrl) return <img src={card.photoUrl} alt="" className="portrait" loading="lazy" />;
   const h = hash(card.playerId);
   const skin = SKIN[h % 5]; const hair = HAIR[(h >>> 3) % 5]; const main = team?.primaryColor ?? '#1f6feb'; const sub = team?.secondaryColor ?? '#fff';
   const f = card.gender === 'F'; const style = (h >>> 6) % 3; const w = f ? 25 : 27 + ((h >>> 9) % 3);
@@ -29,7 +34,7 @@ export const Portrait = memo(function Portrait({ card }: { card: PlayerCardDoc }
       <path d="M60 54L58 62H61.500" stroke="#000" strokeOpacity=".22" strokeWidth="1.800" fill="none" /><path d="M54 69Q60 72 66 69" stroke="#8a4238" strokeWidth="2" fill="none" strokeLinecap="round" />
     </svg>
   );
-});
+}
 
 export function currentStats(card: PlayerCardDoc, xp: number): { stats: Stats; overall: number; level: number } {
   const level = levelForXp(xp);

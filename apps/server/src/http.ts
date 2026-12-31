@@ -9,7 +9,7 @@ const MAX_BODY = 16 * 1024;
 const PER_MINUTE = 120;
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.jpg': 'image/jpeg',
-  '.png': 'image/png', '.woff2': 'font/woff2', '.woff': 'font/woff', '.glb': 'model/gltf-binary', '.wasm': 'application/wasm', '.json': 'application/json',
+  '.png': 'image/png', '.webp': 'image/webp', '.woff2': 'font/woff2', '.woff': 'font/woff', '.glb': 'model/gltf-binary', '.wasm': 'application/wasm', '.json': 'application/json',
 };
 const COMPRESS = new Set(['.html', '.js', '.css', '.svg', '.glb', '.wasm', '.json']);
 

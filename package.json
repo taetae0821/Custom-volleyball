@@ -19,6 +19,7 @@
     "emulators": "firebase emulators:start --project demo-volleyball",
     "seed": "tsx scripts/seed.ts",
     "model": "tsx scripts/build-player-model.ts",
+    "portraits": "tsx scripts/build-portraits.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run --project shared --project server --project client",
     "test:firebase": "firebase emulators:exec --project demo-volleyball --only auth,firestore,storage \"vitest run --project firebase\"",
