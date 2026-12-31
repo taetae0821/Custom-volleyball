@@ -1,3 +1,4 @@
+import { hasTrait } from '../domain/traits';
 import type { Rng } from '../domain/rng';
 import { clamp, COURT, other, secs, signOf, type Side } from './constants';
 import type { SimPlayer } from './player';
@@ -99,7 +100,7 @@ export function chooseAttacker(view: AiView, side: Side, setter: SimPlayer, pass
     const atk = Math.pow(p.who.stats.attack / 70, 2);
     if (p.who.position === 'MB') {
       const good = passQuality > 0.55 && Math.abs(setter.z) < 3;
-      if (good) options.push({ c: { slot, x: clamp(setter.x - 1.1 * s, -3.5, 3.5), z: 0.85 * s, quick: true }, w: atk * 0.8 });
+      if (good) options.push({ c: { slot, x: clamp(setter.x - 1.1 * s, -3.5, 3.5), z: 0.85 * s, quick: true }, w: atk * (hasTrait(p.who, 'quick') ? 1.1 : 0.8) });
     } else {
       options.push({ c: { slot, x: (lane === 0 ? 0.5 : lane * 3.6) * s, z: 0.95 * s, quick: false }, w: atk });
     }
@@ -109,7 +110,7 @@ export function chooseAttacker(view: AiView, side: Side, setter: SimPlayer, pass
     if (p.who.position === 'OP' || p.who.position === 'OH') {
       options.push({
         c: { slot: p.slot, x: (p.who.position === 'OP' ? 2.6 : 0) * s, z: 3.35 * s, quick: false },
-        w: Math.pow(p.who.stats.attack / 70, 2) * (options.length === 0 ? 1 : 0.35),
+        w: Math.pow(p.who.stats.attack / 70, 2) * (options.length === 0 ? 1 : hasTrait(p.who, 'backrow') ? 0.55 : 0.35),
       });
     }
   }

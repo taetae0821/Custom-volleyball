@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  autoLineup, buildAiTeam, getCatalog, grownStats, kstDate, levelForXp, rollGrade, sanitizeRoomSettings, SCOUT_PACKS, starterCards,
-  STAT_KEYS, validateLineup, xpForLevel, type LineupInput,
+  autoLineup, buildAiTeam, getCatalog, GRADES, grownStats, kstDate, levelForXp, rollGrade, sanitizeRoomSettings, SCOUT_PACKS, starterCards,
+  STAT_KEYS, TRAIT_IDS, TRAITS, validateLineup, xpForLevel, type LineupInput,
 } from '../src';
 
 const { cards, players, teams } = getCatalog();
@@ -15,9 +15,25 @@ describe('카탈로그', () => {
       expect(cards.filter((c) => c.gender === g && c.position === p).length).toBeGreaterThan(10);
     }
   });
-  it('모두 가상 데이터로 표시되고 실제 사진이 없다', () => {
-    expect(players.every((p) => p.fictional && p.photoUrl === null)).toBe(true);
-    expect(teams.every((t) => t.fictional)).toBe(true);
+  it('V-리그 등록 선수로 이루어지고 사진은 쓰지 않는다', () => {
+    expect(players.every((p) => !p.fictional && p.photoUrl === null && p.heightCm > 150)).toBe(true);
+    expect(cards.find((c) => c.name === '한선수' && c.season === '26-27')).toMatchObject({ teamName: '대한항공', position: 'S', gender: 'M' });
+    const clubs = new Set(teams.map((x) => x.id));
+    expect(cards.every((c) => clubs.has(c.teamId) && c.teamName !== '')).toBe(true);
+  });
+  it('모든 등급이 남녀 모두에 있고 낮은 등급이 더 많다', () => {
+    for (const g of ['M', 'F'] as const) {
+      const n = GRADES.map((x) => cards.filter((c) => c.gender === g && c.grade === x).length);
+      expect(Math.min(...n)).toBeGreaterThan(3);
+      expect((n[0] as number) + (n[1] as number)).toBeGreaterThan(2 * ((n[3] as number) + (n[4] as number)));
+    }
+  });
+  it('특성은 1~3개이고 등급이 높을수록 많으며 리베로에게 공격 특성이 없다', () => {
+    for (const c of cards) {
+      expect(c.traits.every((x) => TRAIT_IDS.includes(x)) && new Set(c.traits).size === c.traits.length).toBe(true);
+      expect(c.traits.length).toBe(c.grade === 'LEGEND' ? 3 : c.grade === 'ELITE' || c.grade === 'GOLD' ? 2 : 1);
+      if (c.position === 'L') expect(c.traits.some((x) => ['attack', 'serve', 'block'].includes(TRAITS[x].group))).toBe(false);
+    }
   });
   it('능력치가 0~99 범위다', () => {
     for (const c of cards) for (const k of STAT_KEYS) { expect(c.stats[k]).toBeGreaterThan(0); expect(c.stats[k]).toBeLessThan(100); }

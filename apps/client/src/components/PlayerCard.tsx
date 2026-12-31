@@ -1,18 +1,18 @@
 import { memo } from 'react';
-import { getCatalog, GRADE_LABEL, grownStats, levelForXp, overallFor, POSITION_LABEL, STAT_KEYS, STAT_LABEL, type PlayerCardDoc, type Stats } from '@cv/shared';
+import { getCatalog, GRADE_LABEL, grownStats, levelForXp, overallFor, POSITION_LABEL, STAT_KEYS, STAT_LABEL, TRAITS, type PlayerCardDoc, type Stats, type TraitId } from '@cv/shared';
 import { useSession } from '../store/session';
 
 const hash = (s: string): number => { let h = 11; for (const c of s) h = (h * 33 + c.charCodeAt(0)) >>> 0; return h; };
 const SKIN = ['#f0c4a0', '#e6b48c', '#dba67e', '#f3cdb0', '#cf9870'];
 const HAIR = ['#17120f', '#241a14', '#33231a', '#46301f', '#101014'];
 
-/** 가상 선수용 초상. 실제 사진은 사용권이 확인된 경우에만 photoUrl 로 들어온다. */
+/** 실제 얼굴과 무관하게 코드로 그린 초상. 사진은 사용권이 확인된 경우에만 photoUrl 로 들어온다. */
 export const Portrait = memo(function Portrait({ card }: { card: PlayerCardDoc }) {
   const team = useSession((s) => s.teams.get(card.teamId)) ?? getCatalog().teams.find((t) => t.id === card.teamId);
   if (card.photoUrl) return <img src={card.photoUrl} alt="" className="portrait" loading="lazy" />;
   const h = hash(card.playerId);
-  const skin = SKIN[h % 5]; const hair = HAIR[(h >> 3) % 5]; const main = team?.primaryColor ?? '#1f6feb'; const sub = team?.secondaryColor ?? '#fff';
-  const f = card.gender === 'F'; const style = (h >> 6) % 3; const w = f ? 25 : 27 + ((h >> 9) % 3);
+  const skin = SKIN[h % 5]; const hair = HAIR[(h >>> 3) % 5]; const main = team?.primaryColor ?? '#1f6feb'; const sub = team?.secondaryColor ?? '#fff';
+  const f = card.gender === 'F'; const style = (h >>> 6) % 3; const w = f ? 25 : 27 + ((h >>> 9) % 3);
   return (
     <svg className="portrait" viewBox="0 0 120 120" aria-hidden>
       {f && <path d={style === 0 ? 'M38 42Q34 82 44 96H76Q86 82 82 42Z' : 'M76 28Q100 34 94 74Q90 84 86 70Q88 48 74 42Z'} fill={hair} />}
@@ -48,6 +48,7 @@ export function PlayerCard({ card, xp, size = 'md', onClick, selected, footer, d
       <span className="pc-name">{card.name}</span>
       <span className="pc-meta">{card.teamName} · {card.heightCm}cm</span>
       {size !== 'sm' && <span className="pc-grade">{GRADE_LABEL[card.grade]}{xp !== undefined && <em>Lv.{level}</em>}</span>}
+      {size === 'md' && <span className="pc-traits">{card.traits.map((t) => <i key={t} data-group={TRAITS[t].group}>{TRAITS[t].label}</i>)}</span>}
       {footer && <span className="pc-foot">{footer}</span>}
     </>
   );
@@ -55,6 +56,10 @@ export function PlayerCard({ card, xp, size = 'md', onClick, selected, footer, d
   return onClick
     ? <button type="button" className={cls} onClick={onClick} aria-label={`${card.name}, ${POSITION_LABEL[card.position]}, 종합 ${overall}`}>{inner}</button>
     : <div className={cls}>{inner}</div>;
+}
+
+export function TraitList({ traits }: { traits: readonly TraitId[] }) {
+  return <ul className="traits" aria-label="선수 특성">{traits.map((t) => <li key={t} data-group={TRAITS[t].group}><b>{TRAITS[t].label}</b><span>{TRAITS[t].effect}</span></li>)}</ul>;
 }
 
 export function StatBars({ stats, base }: { stats: Stats; base?: Stats }) {

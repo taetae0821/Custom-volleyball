@@ -2,7 +2,7 @@ import { useMemo, useRef, useState } from 'react';
 import { GRADE_LABEL, GRADES, POSITION_LABEL, SCOUT_PACKS, type Gender, type PackId, type PlayerCardDoc } from '@cv/shared';
 import { sound } from '../audio/sound';
 import { CardFilters, useCardFilter } from '../components/CardFilters';
-import { PlayerCard, StatBars } from '../components/PlayerCard';
+import { PlayerCard, StatBars, TraitList } from '../components/PlayerCard';
 import { Button, Coin, Empty, GENDER_OPTIONS, Modal, PageHead, Segmented } from '../components/ui';
 import { newRequestId, api, errorText } from '../firebase/client';
 import { useSession } from '../store/session';
@@ -88,7 +88,7 @@ function Market() {
       <div className="card-grid">{list.slice(0, limit).map((c) => <PlayerCard key={c.id} card={c} onClick={() => open(c)} dim={owned.has(c.id)} footer={owned.has(c.id) ? '보유 중' : <Coin n={c.price} />} />)}</div>
       {list.length > limit && <Button className="more" onClick={() => setLimit(limit + 40)}>더 보기</Button>}
       <Modal open={pick !== null} onClose={() => setPick(null)} title="직접 영입" wide>
-        {pick && <div className="sign"><PlayerCard card={pick} size="lg" /><div><h3>{pick.name}</h3><p>{pick.teamName} · {POSITION_LABEL[pick.position]} · {pick.heightCm}cm</p><StatBars stats={pick.stats} />
+        {pick && <div className="sign"><PlayerCard card={pick} size="lg" /><div><h3>{pick.name}</h3><p>{pick.teamName} · {POSITION_LABEL[pick.position]} · {pick.heightCm}cm</p><StatBars stats={pick.stats} /><TraitList traits={pick.traits} />
           {owned.has(pick.id) ? <p>이미 보유한 선수입니다.</p> : <><Button variant="primary" busy={busy} disabled={short > 0} onClick={() => void sign()}><Coin n={pick.price} /> 영입하기</Button>{short > 0 && <p className="form-error">{short.toLocaleString()} 부족합니다.</p>}</>}
         </div></div>}
       </Modal>

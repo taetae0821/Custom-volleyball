@@ -1,11 +1,14 @@
+import { hasTrait } from '../domain/traits';
 import type { MatchPlayer } from '../domain/types';
 import { clamp, COURT, DT, GRAVITY, secs, signOf, type Side } from './constants';
 import type { Anim } from './protocol';
 
 /** 팔을 뻗은 높이. 신장의 약 1.33배 */
 export const standingReach = (p: MatchPlayer): number => (p.heightCm / 100) * 1.33;
-export const jumpHeight = (p: MatchPlayer): number => 0.42 + 0.52 * (p.stats.jump / 100);
-export const maxSpeed = (p: MatchPlayer): number => 3.8 + 2.4 * (p.stats.speed / 100);
+export const jumpHeight = (p: MatchPlayer): number => 0.42 + 0.52 * (p.stats.jump / 100) + (hasTrait(p, 'spring') ? 0.04 : 0);
+export const maxSpeed = (p: MatchPlayer): number => (3.8 + 2.4 * (p.stats.speed / 100)) * (hasTrait(p, 'jet') ? 1.05 : 1);
+/** 다이빙으로 닿는 거리(m) */
+export const diveReach = (p: MatchPlayer): number => (hasTrait(p, 'diver') ? 1.6 : 1.35);
 /** 도약 후 정점까지 걸리는 시간(초) */
 export const timeToPeak = (p: MatchPlayer): number => Math.sqrt((2 * jumpHeight(p)) / GRAVITY);
 

@@ -1,5 +1,6 @@
 import type { Gender, MatchPlayer, MatchTeam, TeamMatchStats } from '../domain/types';
 import { Rng } from '../domain/rng';
+import { hasTrait } from '../domain/traits';
 import {
   chooseAttacker, chooseAttackTarget, chooseServeTarget, COURT_CLAMP, defenseSpots, formationSpot, offenseSpots,
   reachDeficit, reactionTicks, SETTER_SPOT, steer, type AiView, type Spot,
@@ -9,7 +10,7 @@ import {
   BALL_RADIUS, clamp, clamp01, COURT, DT, NET_HEIGHT, other, secs, signOf, TICK_RATE, type Side, type Vec3,
 } from './constants';
 import { BallWorld } from './physics';
-import { jumpHeight, maxSpeed, SimPlayer, standingReach, timeToPeak } from './player';
+import { diveReach, jumpHeight, maxSpeed, SimPlayer, standingReach, timeToPeak } from './player';
 import {
   Btn, NEUTRAL_INPUT, type HitKind, type MatchState, type Phase, type PlayerInput, type PlayerSnap, type RallyReason,
   type ServeStage, type SimEvent, type Snapshot,
@@ -541,7 +542,7 @@ export class MatchSim implements AiView {
       return;
     }
     const st = srv.who.stats;
-    const q = clamp01(0.2 + 0.4 * (st.serve / 100) + 0.45 * clamp01(timing) + this.rng.gauss() * 0.07);
+    const q = clamp01(0.2 + 0.4 * (st.serve / 100) + 0.45 * clamp01(timing) + this.clutchBonus(srv) + (this.serveJump && hasTrait(srv.who, 'ace') ? 0.04 : 0) + this.rng.gauss() * 0.07);
     const os = signOf(receiving);
     const target = {
       x: clamp(aim.x, -5, 5) + this.rng.gauss() * (1 - q) * (1.8 + 2.6 * this.servePower),
@@ -550,13 +551,14 @@ export class MatchSim implements AiView {
     if (target.z * os < 0.8) target.z = 0.8 * os;
     const power = this.genderPower();
     const speed = this.serveJump
-      ? (14 + 16 * this.servePower * (st.serve / 100)) * power
+      ? (14 + 16 * this.servePower * (st.serve / 100)) * power * (hasTrait(srv.who, 'ace') ? 1.07 : 1)
       : (10 + 8 * this.servePower) * power;
-    const g = this.serveJump ? 1.45 : 1;
+    // 빠른 서브일수록 회전이 많아야 네트를 넘고도 코트 안에 떨어진다
+    const g = this.serveJump ? (hasTrait(srv.who, 'ace') ? 1.65 : 1.45) : 1;
     const clear = this.netHeight + 0.22 - this.rng.next() * (1 - q) * 1.5;
     const from = { ...this.ball };
     const sol = solveDrive(from, target, speed, g, clear);
-    const drift = this.serveJump ? 0 : this.rng.range(-1, 1) * (0.5 + st.serve / 80);
+    const drift = this.serveJump ? 0 : this.rng.range(-1, 1) * (0.5 + st.serve / 80) * (hasTrait(srv.who, 'floater') ? 1.4 : 1);
     // 흔들림이 있어도 평균적으로 조준점 근처에 떨어지도록 초기 속도로 상쇄한다
     sol.v.x -= 0.5 * drift * sol.t;
     this.launchBall(from, sol.v, g, drift);
@@ -572,6 +574,12 @@ export class MatchSim implements AiView {
     this.crossed = false;
     this.emit({ t: 'hit', tick: this.tick, kind: 'serve', side: this.serving, slot: srv.slot, q, speed: Math.hypot(sol.v.x, sol.v.y, sol.v.z) });
     this.replan();
+  }
+
+  /** 클러치: 어느 한쪽이라도 세트 종료까지 5점 이하로 남았을 때 */
+  private clutchBonus(p: SimPlayer): number {
+    const left = pointsToWin(FORMATS[this.format], this.setsWon) - Math.max(...this.score);
+    return left <= 5 && hasTrait(p.who, 'clutch') ? 0.08 : 0;
   }
 
   private genderPower(): number { return this.gender === 'M' ? 1 : 0.87; }
@@ -842,7 +850,8 @@ export class MatchSim implements AiView {
       this.blockTried.add(p.slot);
       const heightQ = clamp01(p.y / jumpHeight(p.who));
       const centerQ = 1 - Math.abs(this.ball.x - p.x) / 0.48;
-      const chance = 0.18 + 0.5 * (p.who.stats.block / 100) * heightQ + 0.15 * centerQ - 0.18 * clamp01(this.attackQuality) + (p.manualBlock ? 0.15 : 0);
+      const chance = 0.18 + 0.5 * (p.who.stats.block / 100) * heightQ + 0.15 * centerQ - 0.18 * clamp01(this.attackQuality) + (p.manualBlock ? 0.15 : 0)
+        + (hasTrait(p.who, 'reader') ? 0.08 : 0) - (this.attackQuick ? 0.1 : 0);
       if (this.rng.next() > chance) continue;
 
       if (this.lastKind === 'serve') { this.endRally(attacker, 'serveBlock', p.who.name); return true; }
@@ -852,7 +861,7 @@ export class MatchSim implements AiView {
       const v = this.world.velocity;
       const from = { x: this.ball.x, y: Math.max(this.ball.y, this.netHeight + 0.12), z: 0.16 * s };
       const r = this.rng.next();
-      const stuff = 0.27 + 0.42 * (p.who.stats.block / 100) * heightQ * (0.5 + 0.5 * centerQ);
+      const stuff = 0.27 + 0.42 * (p.who.stats.block / 100) * heightQ * (0.5 + 0.5 * centerQ) + (hasTrait(p.who, 'wall') ? 0.1 : 0);
       const speed = Math.hypot(v.x, v.y, v.z);
       this.registerTouch(p, 'block');
       this.lastPointSource = 'spike';
@@ -878,6 +887,8 @@ export class MatchSim implements AiView {
   }
 
   private attackQuality = 0;
+  /** 속공 마스터의 전위 공격이면 블로킹에 덜 걸린다 */
+  private attackQuick = false;
 
   /** 공중에서의 타격 (스파이크/팁/2단 공격) */
   private checkAttack(): boolean {
@@ -914,23 +925,26 @@ export class MatchSim implements AiView {
     const heightQ = clamp01(p.y / jumpHeight(p.who));
     const closeQ = 1 - dist / 0.95;
     const skill = c ? 0.5 * heightQ + 0.5 * closeQ : 0.12 + 0.3 * heightQ + 0.2 * closeQ + 0.38 * this.skillOf(p.side);
-    const q = clamp01(0.12 + 0.42 * (st.attack / 100) + 0.42 * skill + this.rng.gauss() * 0.08);
+    const pipe = !front && hasTrait(p.who, 'backrow');
+    const q = clamp01(0.12 + 0.42 * (st.attack / 100) + 0.42 * skill + (pipe ? 0.07 : 0) + this.clutchBonus(p) + this.rng.gauss() * 0.08);
     const os = signOf(opp);
     const aim = c ? { x: c.input.aimX, z: c.input.aimZ } : chooseAttackTarget(this, p.side, { x: this.ball.x, z: this.ball.z });
     const tz = clamp(aim.z * os, 0.8, 10);
     const tip = tz < 3.2;
-    const err = tip ? 0.7 : 2.0;
+    const tipper = tip && hasTrait(p.who, 'tipper');
+    const err = tip ? (tipper ? 0.28 : 0.7) : hasTrait(p.who, 'line') ? 1.4 : 2.0;
     const target = {
       x: clamp(aim.x, -5.2, 5.2) + this.rng.gauss() * (1 - q) * err,
       z: Math.max(0.6, tz + this.rng.gauss() * (1 - q) * err * 1.15) * os,
     };
     const from = { ...this.ball };
-    const speed = tip ? 7 : (13 + 17 * (st.attack / 100) * (0.55 + 0.45 * q)) * this.genderPower();
+    const speed = tip ? 7 : (13 + 17 * (st.attack / 100) * (0.55 + 0.45 * q)) * this.genderPower() * (hasTrait(p.who, 'cannon') ? 1.08 : 1) * (pipe ? 1.04 : 1);
     const clear = this.netHeight + 0.17 - this.rng.next() * (1 - q) * 0.55;
     const g = tip ? 1 : 1.3;
-    const sol = tip ? solveArc(from, { x: target.x, y: BALL_RADIUS, z: target.z }, Math.max(from.y + 0.25, this.netHeight + 0.9)) : solveDrive(from, target, speed, g, clear);
+    const sol = tip ? solveArc(from, { x: target.x, y: BALL_RADIUS, z: target.z }, Math.max(from.y + (tipper ? 0.12 : 0.25), this.netHeight + (tipper ? 0.6 : 0.9))) : solveDrive(from, target, speed, g, clear);
     this.launchBall(from, sol.v, g, 0);
     this.attackQuality = q;
+    this.attackQuick = front && !tip && hasTrait(p.who, 'quick');
     this.lastAttackerName = p.who.name;
     this.lastPointSource = 'spike';
     this.lastKind = tip ? 'tip' : 'spike';
@@ -989,7 +1003,7 @@ export class MatchSim implements AiView {
         const overhandTop = standingReach(p.who) - 0.12;
         // 빠른 공일수록 몸에서 먼 공을 받기 어렵다
         const pace = clamp01((Math.hypot(this.world.velocity.x, this.world.velocity.y, this.world.velocity.z) - 10) / 18);
-        const radius = (diving ? 1.35 : 0.72 + 0.15 * (p.who.stats.defense / 100)) * (1 - 0.35 * pace);
+        const radius = (diving ? diveReach(p.who) : 0.72 + 0.15 * (p.who.stats.defense / 100)) * (1 - 0.35 * pace);
         const attackPending = this.attack !== null && this.attack.side === side;
         const lowLimit = wantHigh && !diving ? overhandTop : attackPending ? 0.95 : 1.15;
         if (d > radius || y > lowLimit || y < 0.05) continue;
@@ -1010,7 +1024,7 @@ export class MatchSim implements AiView {
     const incoming = this.lastKind;
     if (!this.registerTouch(p, kind)) return;
     p.facing = Math.atan2(-p.x * 0.2, -signOf(p.side));
-    const closeQ = 1 - clamp01(dist / (diving ? 1.35 : 0.87));
+    const closeQ = 1 - clamp01(dist / (diving ? diveReach(p.who) : 0.87));
     if (next === 1) this.playFirst(p, incoming, wasAttack, wasServe, inSpeed, closeQ, timing, diving);
     else if (next === 2) this.playSet(p, y, closeQ, timing, power, diving);
     else this.playFree(p, closeQ, timing);
@@ -1031,7 +1045,8 @@ export class MatchSim implements AiView {
     const stat = (wasServe ? st.receive : st.defense * 0.7 + st.reaction * 0.3) / 100;
     const pace = clamp01((inSpeed - 8) / 22);
     const q = clamp01(
-      0.18 + 0.5 * stat + 0.24 * timing + 0.14 * closeQ - pace * (wasAttack ? 0.8 : 0.62) - (diving ? 0.12 : 0) + this.rng.gauss() * 0.1,
+      0.18 + 0.5 * stat + 0.24 * timing + 0.14 * closeQ - pace * (wasAttack ? 0.8 : 0.62) - (diving ? (hasTrait(p.who, 'diver') ? 0.04 : 0.12) : 0)
+      + (hasTrait(p.who, wasServe ? 'wall_receive' : 'digger') ? 0.07 : 0) + this.rng.gauss() * 0.1,
     );
     if (wasAttack) this.stats[p.side].digs++;
     const from = this.contactPoint(p, 0.45);
@@ -1066,7 +1081,7 @@ export class MatchSim implements AiView {
     const overhand = y > 1.5 && !diving && !(c === null && p.who.position === 'L' && Math.abs(p.z) < COURT.attackLine);
     const st = p.who.stats;
     const q = clamp01(
-      0.22 + 0.48 * (st.toss / 100) + 0.22 * timing + 0.12 * closeQ + (overhand ? 0.05 : -0.14) + this.rng.gauss() * 0.06,
+      0.22 + 0.48 * (st.toss / 100) + 0.22 * timing + 0.12 * closeQ + (overhand ? 0.05 : -0.14) + (hasTrait(p.who, 'maestro') ? 0.07 : 0) + this.rng.gauss() * 0.06,
     );
     const from = this.contactPoint(p, overhand ? 1.9 : 0.6);
     const choice = chooseAttacker(this, p.side, p, overhand ? this.passQuality : 0.3);

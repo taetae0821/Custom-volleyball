@@ -1,3 +1,5 @@
+import type { TraitId } from './traits';
+
 /** 도메인 타입. Firestore 문서, 소켓 페이로드, 시뮬레이션이 모두 이 타입을 공유한다. */
 
 export type Gender = 'M' | 'F';
@@ -51,9 +53,9 @@ export interface PlayerDoc {
   nationality: string;
   position: Position;
   heightCm: number;
-  /** 사용권이 확인된 사진만 넣는다. null 이면 클라이언트가 가상 초상을 그린다. */
+  /** 사용권이 확인된 사진만 넣는다. null 이면 클라이언트가 그림 초상을 그린다. */
   photoUrl: string | null;
-  /** 테스트용 가상 선수 표시 */
+  /** 실존하지 않는 선수 표시. 실제 V-리그 선수는 false */
   fictional: boolean;
 }
 
@@ -85,6 +87,7 @@ export interface PlayerCardDoc {
   jerseyNumber: number;
   overall: number;
   stats: Stats;
+  traits: TraitId[];
   /** 직접 영입 가격 */
   price: number;
 }
@@ -185,6 +188,7 @@ export interface MatchPlayer {
   position: Position;
   heightCm: number;
   stats: Stats;
+  traits: TraitId[];
 }
 
 export interface MatchTeam {

@@ -1,4 +1,5 @@
 export * from './domain/types';
+export * from './domain/traits';
 export * from './domain/rng';
 export * from './domain/ratings';
 export * from './domain/lineup';
