@@ -1,5 +1,5 @@
 import { useGLTF, useTexture } from '@react-three/drei';
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useLoader } from '@react-three/fiber';
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
 import * as THREE from 'three';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
@@ -8,64 +8,87 @@ import type { Anim } from '@cv/shared/sim';
 import { useMatch } from '../../store/match';
 import type { RenderFrame } from '../types';
 import { jerseyTexture, shortsTexture, type Kit } from './kit';
+import { lookOf, type Look } from './look';
+import { disposeShaped, shaped, ShapeLoader } from './shape';
 
 const LOOPS: ReadonlySet<string> = new Set(['idle', 'ready', 'run', 'cheer', 'sad']);
-/** 얼굴, 피부색, 머리 모양은 실제 선수와 무관하게 ID 로 정해진다 */
-const SKINS = ['#e9c2a6', '#e2b698', '#d9aa8b', '#efcab0', '#cf9d7d'];
-const HAIRS = ['#1c1715', '#241c18', '#2e211a', '#3d2a1f', '#161618'];
-const STYLES: Record<Gender, string[]> = { M: ['hair_crop', 'hair_fringe', 'hair_swept', 'hair_buzz'], F: ['hair_high', 'hair_low', 'hair_bun', 'hair_high'] };
-const hash = (s: string): number => { let h = 7; for (const c of s) h = Math.imul(h ^ c.charCodeAt(0), 16777619) >>> 0; h ^= h >>> 15; return Math.imul(h, 2246822519) >>> 0; };
 
-const modelUrl = (g: Gender) => `/models/player_${g === 'M' ? 'm' : 'f'}.glb`;
-const maps = (g: Gender) => [`/models/player_${g === 'M' ? 'm' : 'f'}_skin.png`, '/models/eye.png', '/models/hair.png', '/models/cloth_n.png'];
-function useAssets(gender: Gender) {
-  const gltf = useGLTF(modelUrl(gender));
-  const [skin, eye, hair, cloth] = useTexture(maps(gender)) as [THREE.Texture, THREE.Texture, THREE.Texture, THREE.Texture];
-  useMemo(() => {
-    for (const t of [skin, eye, hair, cloth]) { t.flipY = false; t.anisotropy = 8; t.needsUpdate = true; }
-    for (const t of [skin, eye, hair]) t.colorSpace = THREE.SRGBColorSpace;
-  }, [skin, eye, hair, cloth]);
-  return { ...gltf, skin, eye, hair, cloth };
+const code = (g: Gender) => (g === 'M' ? 'm' : 'f');
+const COLOR = ['brows.webp', 'eye.png', 'hair.png'];
+const texturesOf = (g: Gender, l: Look) => [`${l.skin}.webp`, l.hairMap, 'cloth_n.png', `lashes_${code(g)}.webp`, ...COLOR].map((f) => `/models/${f}`);
+function useAssets(gender: Gender, look: Look) {
+  const gltf = useGLTF(`/models/player_${code(gender)}.glb`); const shapes = useLoader(ShapeLoader, `/models/shape_${code(gender)}.bin`);
+  const list = useTexture(texturesOf(gender, look)) as THREE.Texture[];
+  const maps = useMemo(() => {
+    const [skin, hair, cloth, lashes, brows, eye, strands] = list as [THREE.Texture, THREE.Texture, THREE.Texture, THREE.Texture, THREE.Texture, THREE.Texture, THREE.Texture];
+    for (const t of list) if (t.flipY) { t.flipY = false; t.anisotropy = 8; if (t !== cloth) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; }
+    return { skin, hair, cloth, lashes, brows, eye, strands };
+  }, [list]);
+  return { ...gltf, shapes, maps };
+}
+/** 장비 부품 번호 (scripts/model/human.ts 의 GEAR) 에 선수별 색을 입힌다 */
+function paintGear(g: THREE.BufferGeometry, look: Look): void {
+  const base = g.getAttribute('color'), id = g.getAttribute('uv'); const col = new THREE.BufferAttribute(new Float32Array(base.count * 3), 3);
+  const c: Record<number, THREE.Color> = { 1: new THREE.Color(look.pads), 2: new THREE.Color(look.socks), 3: new THREE.Color(look.shoe[0]), 5: new THREE.Color(look.shoe[1]) };
+  for (let i = 0; i < base.count; i++) { const k = c[Math.round(id.getX(i))]; col.setXYZ(i, k?.r ?? base.getX(i), k?.g ?? base.getY(i), k?.b ?? base.getZ(i)); }
+  g.setAttribute('color', col);
 }
 
 export function Actor({ side, slot, who, team, gender, frame, kit }: {
   side: 0 | 1; slot: number; who: MatchPlayer; team: MatchTeam; gender: Gender; frame: RefObject<RenderFrame | null>; kit?: Kit;
 }) {
-  const { scene, animations, skin, eye, hair, cloth } = useAssets(gender);
+  const look = useMemo(() => lookOf(who, gender), [who, gender]);
+  const { scene, animations, shapes, maps } = useAssets(gender, look);
   const group = useRef<THREE.Group>(null);
   const rig = useMemo(() => {
     const root = SkeletonUtils.clone(scene);
-    // 카드 ID 에서 시즌을 떼어 같은 선수는 어느 시즌 카드든 같은 얼굴이 되게 한다
-    const h = hash(who.id.replace(/-\d\d-\d\d$/, ''));
     const libero = who.position === 'L';
     const k: Kit = kit ?? { shirt: libero ? team.accent : team.color, ink: libero ? team.color : team.accent, shorts: libero ? team.color : '#161c2c', number: who.number, name: who.name, team: team.name };
-    const style = (STYLES[gender] as string[])[(h >>> 5) % 4];
-    const skinTone = SKINS[h % SKINS.length] as string; const hairTone = HAIRS[(h >>> 9) % HAIRS.length] as string;
     const jersey = jerseyTexture(k), shorts = shortsTexture(k);
     const owned: { dispose: () => void }[] = [jersey, shorts];
     const normalScale = new THREE.Vector2(0.75, 0.75);
-    const make: Record<string, () => THREE.MeshStandardMaterial> = {
-      skin: () => new THREE.MeshPhysicalMaterial({ map: skin, color: skinTone, roughness: 0.52, sheen: 0.25, sheenRoughness: 0.6, sheenColor: new THREE.Color('#ff9d7a'), specularIntensity: 0.55 }),
-      eyes: () => new THREE.MeshStandardMaterial({ map: eye, roughness: 0.12, envMapIntensity: 1.4 }),
-      jersey: () => new THREE.MeshStandardMaterial({ map: jersey, normalMap: cloth, normalScale, roughness: 0.74 }),
+    // 머리카락: 불투명한 심을 먼저 그리고 반투명한 끝을 겹쳐 경계를 부드럽게 한다
+    const strands = (map: THREE.Texture): THREE.Material[] => {
+      const base = { map, color: look.hairColor, roughness: 0.55, envMapIntensity: 0.8, side: THREE.DoubleSide };
+      return [new THREE.MeshStandardMaterial({ ...base, alphaTest: 0.6 }), new THREE.MeshStandardMaterial({ ...base, alphaTest: 0.03, transparent: true, depthWrite: false, forceSinglePass: true })];
+    };
+    const make: Record<string, () => THREE.Material | THREE.Material[]> = {
+      skin: () => new THREE.MeshPhysicalMaterial({ map: maps.skin, color: new THREE.Color(...look.tone), roughness: look.gloss, bumpMap: maps.skin, bumpScale: 0.6, sheen: 0.25, sheenRoughness: 0.6, sheenColor: new THREE.Color('#ff9d7a'), specularIntensity: 0.5 }),
+      eyes: () => new THREE.MeshStandardMaterial({ map: maps.eye, color: look.iris, roughness: 0.12, envMapIntensity: 1.4 }),
+      lashes: () => new THREE.MeshStandardMaterial({ map: maps.lashes, color: '#1a1412', roughness: 0.9, transparent: true, depthWrite: false, side: THREE.DoubleSide }),
+      brow: () => new THREE.MeshStandardMaterial({ map: maps.brows, color: look.hairColor, roughness: 0.9, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 }),
+      jersey: () => new THREE.MeshStandardMaterial({ map: jersey, normalMap: maps.cloth, normalScale, roughness: 0.74 }),
       trim: () => new THREE.MeshStandardMaterial({ color: k.ink, roughness: 0.8 }),
-      shorts: () => new THREE.MeshStandardMaterial({ map: shorts, normalMap: cloth, normalScale, roughness: 0.78 }),
+      shorts: () => new THREE.MeshStandardMaterial({ map: shorts, normalMap: maps.cloth, normalScale, roughness: 0.78 }),
       gear: () => new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6 }),
       pants: () => new THREE.MeshStandardMaterial({ color: k.pants, roughness: 0.85 }),
       sleeve: () => new THREE.MeshStandardMaterial({ color: '#14161c', roughness: 0.65 }),
+      hair: () => strands(maps.hair),
+      bangs: () => strands(maps.strands),
+      knot: () => new THREE.MeshStandardMaterial({ color: look.hairColor, roughness: 0.6 }),
     };
-    const hairMat = () => new THREE.MeshStandardMaterial({ map: hair, color: hairTone, roughness: 0.68, envMapIntensity: 0.7, alphaTest: 0.42, side: THREE.DoubleSide });
+    const worn = (n: string): boolean => {
+      if (n === 'hair_knot') return look.hair === 'updo';
+      if (n.startsWith('hair_')) return n === `hair_${look.hair}`;
+      if (n.startsWith('brow_')) return n === `brow_${look.brow}`;
+      if (n.startsWith('bangs_')) return n === `bangs_${look.bangs ?? ''}`;
+      return n === 'pants' ? k.pants !== undefined : n === 'shorts' ? k.pants === undefined : n !== 'sleeve' || (look.sleeve && !k.pants);
+    };
+    const drop: THREE.Object3D[] = [];
     root.traverse((o) => {
       if (!(o instanceof THREE.SkinnedMesh)) return;
-      o.visible = o.name.startsWith('hair_') ? o.name === style : o.name === 'pants' ? k.pants !== undefined : o.name === 'shorts' ? k.pants === undefined : o.name !== 'sleeve' || (!k.pants && (h >>> 12) % 4 === 0);
-      if (!o.visible) return;
-      o.castShadow = o.name !== 'eyes' && o.name !== 'trim'; o.receiveShadow = true; o.frustumCulled = false;
-      const m = (make[o.name] ?? hairMat)(); owned.push(m); o.material = m;
-      // 얼굴형 4종을 선수마다 다른 비율로 섞는다
-      o.morphTargetInfluences?.forEach((_, i, a) => { a[i] = (((h >>> (13 + i * 4)) & 15) / 15) * 0.85; });
+      if (!worn(o.name)) { drop.push(o); return; }
+      const kind = o.name === 'hair_knot' ? 'knot' : o.name.replace(/_.*/, '');
+      const thin = kind === 'eyes' || kind === 'lashes' || kind === 'brow';
+      o.castShadow = !thin && kind !== 'trim'; o.receiveShadow = true; o.frustumCulled = false;
+      const base = o.geometry; const g = shaped(base, o.name, shapes, look.shape, kind === 'skin'); if (kind === 'gear') paintGear(g, look);
+      o.geometry = g; owned.push({ dispose: () => disposeShaped(g, base) });
+      const m = (make[kind] as () => THREE.Material | THREE.Material[])(); o.material = m;
+      if (Array.isArray(m)) { owned.push(...m); g.addGroup(0, Infinity, 0); g.addGroup(0, Infinity, 1); } else owned.push(m);
     });
-    const s = who.heightCm / 190; const build = 0.97 + ((h >>> 4) % 7) / 100;
-    root.scale.set(s * build, s, s * build);
+    for (const o of drop) o.removeFromParent();
+    const s = who.heightCm / 190;
+    root.scale.setScalar(s);
     const mixer = new THREE.AnimationMixer(root);
     const actions = new Map<Anim, THREE.AnimationAction>();
     for (const clip of animations) {
@@ -74,7 +97,7 @@ export function Actor({ side, slot, who, team, gender, frame, kit }: {
       actions.set(clip.name as Anim, a);
     }
     return { root, mixer, actions, owned, tail: root.getObjectByName('tail') ?? null };
-  }, [scene, animations, skin, eye, hair, cloth, who, team, gender, kit]);
+  }, [scene, animations, shapes, maps, look, who, team, gender, kit]);
   const swing = useRef({ x: 0, z: 0, vx: 0, vz: 0, py: 0 });
   useEffect(() => () => { rig.mixer.stopAllAction(); for (const o of rig.owned) o.dispose(); }, [rig]);
 
@@ -118,6 +141,8 @@ export function Actor({ side, slot, who, team, gender, frame, kit }: {
 export function Players({ teams, gender, frame }: { teams: [MatchTeam, MatchTeam]; gender: Gender; frame: RefObject<RenderFrame | null> }) {
   const onCourt = useMatch((s) => s.state?.onCourt);
   const rosters = useMemo(() => teams.map((t) => new Map([...t.starters, ...(t.libero ? [t.libero] : []), ...t.bench].map((p) => [p.id, p]))), [teams]);
+  // 교체로 처음 나오는 선수 때문에 경기 화면이 끊기지 않게 양 팀 전원의 텍스처를 미리 받는다
+  useTexture(useMemo(() => [...new Set(rosters.flatMap((m) => [...m.values()].flatMap((p) => texturesOf(gender, lookOf(p, gender)))))], [rosters, gender]));
   if (!onCourt) return null;
   return (
     <>

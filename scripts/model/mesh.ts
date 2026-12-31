@@ -2,16 +2,16 @@ import * as THREE from 'three';
 import { NAMES, type BoneName } from './rig';
 
 export type Weights = ReadonlyMap<BoneName, number>;
-export interface Vert { p: THREE.Vector3; n: THREE.Vector3; w: Weights; uv: [number, number]; /** 원본 인체 정점 번호 */ src: number; m: THREE.Vector3[] }
+export interface Vert { p: THREE.Vector3; n: THREE.Vector3; w: Weights; uv: [number, number]; /** 원본 인체 정점 번호 */ src: number; /** 얼굴형/체형 변형을 물려받을 원본 정점과 비율 */ b: ReadonlyMap<number, number> }
 type Fn = (v: Vert) => number;
 
-const mixW = (a: Weights, b: Weights, t: number): Weights => {
-  const o = new Map<BoneName, number>();
+const mixW = <K>(a: ReadonlyMap<K, number>, b: ReadonlyMap<K, number>, t: number): ReadonlyMap<K, number> => {
+  const o = new Map<K, number>();
   for (const [k, v] of a) o.set(k, v * (1 - t));
   for (const [k, v] of b) o.set(k, (o.get(k) ?? 0) + v * t);
   return o;
 };
-export const cloneVert = (v: Vert): Vert => ({ ...v, p: v.p.clone(), n: v.n.clone(), uv: [...v.uv], m: v.m });
+export const cloneVert = (v: Vert): Vert => ({ ...v, p: v.p.clone(), n: v.n.clone(), uv: [...v.uv] });
 
 /** 정점을 공유하는 삼각형 메시. 의상과 머리카락을 인체 표면에서 잘라 내고 부풀리는 데 쓴다. */
 export class PMesh {
@@ -138,7 +138,7 @@ export class PMesh {
     const k = this.v.length; this.v.push(...o.v); for (const [a, b, c] of o.t) this.t.push([a + k, b + k, c + k]);
     return this;
   }
-  geometry(opts: { morphs?: number; color?: (v: Vert) => [number, number, number]; flat?: boolean } = {}): THREE.BufferGeometry {
+  geometry(opts: { color?: (v: Vert) => [number, number, number]; flat?: boolean } = {}): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry(); const n = this.v.length;
     const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), uv = new Float32Array(n * 2), si = new Uint16Array(n * 4), sw = new Float32Array(n * 4);
     const col = opts.color ? new Float32Array(n * 3) : null;
@@ -152,17 +152,13 @@ export class PMesh {
     if (col) g.setAttribute('color', new THREE.BufferAttribute(col, 3));
     g.setAttribute('skinIndex', new THREE.BufferAttribute(si, 4)); g.setAttribute('skinWeight', new THREE.BufferAttribute(sw, 4));
     g.setIndex(this.t.flat());
-    if (opts.morphs) {
-      g.morphTargetsRelative = true;
-      g.morphAttributes.position = Array.from({ length: opts.morphs }, (_, k) => new THREE.BufferAttribute(new Float32Array(this.v.flatMap((v) => (v.m[k] ?? new THREE.Vector3()).toArray())), 3));
-    }
     return g;
   }
 }
 export function lerpVert(a: Vert, b: Vert, t: number): Vert {
   return {
     p: a.p.clone().lerp(b.p, t), n: a.n.clone().lerp(b.n, t).normalize(), w: mixW(a.w, b.w, t), uv: [a.uv[0] + (b.uv[0] - a.uv[0]) * t, a.uv[1] + (b.uv[1] - a.uv[1]) * t],
-    src: a.src, m: a.m.map((x, i) => x.clone().lerp(b.m[i] as THREE.Vector3, t)),
+    src: a.src, b: mixW(a.b, b.b, t),
   };
 }
 

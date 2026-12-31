@@ -1,8 +1,9 @@
 import * as THREE from 'three';
 import { Rng } from '@cv/shared';
 import { cloneVert, noise, PMesh, type Vert } from './mesh';
-import { loadBase, loadRig, loadTarget, type Target } from './makehuman';
+import { loadBase, loadFitted, loadRig, loadTarget, type Target } from './makehuman';
 import { BONES, mapBone, NAMES, type BoneName, type Joints } from './rig';
+import { buildShapes } from './shapes';
 
 export type Sex = 'M' | 'F';
 /** 기준 신장(m, 신발 포함). 클라이언트가 선수 키에 맞춰 늘이고 줄인다 */
@@ -17,18 +18,10 @@ const macro = (s: 'male' | 'female', muscle: number, lean: number): [string, num
     [`macrodetails/height/${b}-averagemuscle-averageweight-maxheight`, 0.5], [`macrodetails/proportions/${b}-averagemuscle-averageweight-idealproportions`, 0.8],
   ];
 };
-/** 얼굴 변형. 클라이언트가 선수마다 섞어서 서로 다른 얼굴을 만든다. 특정 인물을 닮게 만들지 않는다. */
-const lr = (n: string, k: number): [string, number][] => [[n.replace('*', 'l'), k], [n.replace('*', 'r'), k]];
-const FACES: [string, number][][] = [
-  [['head/head-square', 0.55], ['chin/chin-width-incr', 0.5], ['chin/chin-prominent-incr', 0.4], ['nose/nose-scale-horiz-incr', 0.35], ['eyebrows/eyebrows-trans-down', 0.3]],
-  [['head/head-oval', 0.6], ['nose/nose-scale-vert-incr', 0.4], ['nose/nose-hump-incr', 0.4], ['chin/chin-height-incr', 0.4], ...lr('cheek/*-cheek-bones-incr', 0.6)],
-  [['head/head-round', 0.6], ['nose/nose-width3-incr', 0.5], ['mouth/mouth-scale-horiz-incr', 0.4], ['mouth/mouth-lowerlip-volume-incr', 0.4], ...lr('cheek/*-cheek-volume-incr', 0.5)],
-  [['head/head-diamond', 0.5], ['nose/nose-greek-incr', 0.4], ['chin/chin-triangle', 0.5], ['mouth/mouth-scale-horiz-decr', 0.35], ['forehead/forehead-scale-vert-incr', 0.35]],
-];
-
-export interface Part { mesh: PMesh; morphs?: number; color?: (v: Vert) => [number, number, number] }
-export interface Human { joints: Joints; parts: Record<string, Part>; paint: SkinPaint }
-export interface SkinPaint { verts: Vert[]; tris: { v: [number, number, number]; uv: [[number, number], [number, number], [number, number]] }[]; lips: Float32Array; eye: THREE.Vector3; eyeR: number; joints: Joints }
+/** 성별마다 쓰는 MakeHuman 머리 모양 */
+export const MH_HAIR: Record<Sex, string[]> = { M: ['short01', 'short02', 'short04', 'afro01'], F: ['ponytail01', 'braid01', 'long01'] };
+export interface Part { mesh: PMesh; color?: (v: Vert) => [number, number, number] }
+export interface Human { joints: Joints; parts: Record<string, Part>; /** 겉으로 드러나는 피부의 UV 삼각형 */ skinUv: [number, number][][]; shapes: Map<string, Map<number, THREE.Vector3>> }
 
 const w = (v: Vert, ...names: string[]) => names.reduce((s, n) => s + (v.w.get(n as BoneName) ?? 0) + (v.w.get(`${n}L` as BoneName) ?? 0) + (v.w.get(`${n}R` as BoneName) ?? 0), 0);
 const smooth = THREE.MathUtils.smoothstep; const V = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
@@ -38,7 +31,6 @@ export async function buildHuman(sex: Sex): Promise<Human> {
   const apply = (t: Target, k: number) => { for (const [i, d] of t) base.pos[i]?.addScaledVector(d, k); };
   for (const [n, k] of macro(sex === 'M' ? 'male' : 'female', sex === 'M' ? 0.34 : 0.26, sex === 'M' ? 0.34 : 0.3)) apply(await loadTarget(n), k);
   if (sex === 'F') apply(await loadTarget('breast/female-young-averagemuscle-averageweight-mincup-averagefirmness'), 0.55);
-  const lipT = [await loadTarget('mouth/mouth-lowerlip-volume-incr'), await loadTarget('mouth/mouth-upperlip-volume-incr')];
 
   const bodyF = base.groups.get('body') ?? [];
   let lo = Infinity, hi = -Infinity;
@@ -46,15 +38,10 @@ export async function buildHuman(sex: Sex): Promise<Human> {
   const k = (HEIGHT - SOLE) / (hi - lo);
   const joints = {} as Joints;
   for (const n of NAMES) { const p = rig.joint(BONES[n][1], base.pos); joints[n] = V(p.x * k, (p.y - lo) * k + SOLE, p.z * k); }
-  const morphs = await Promise.all(FACES.map(async (set) => {
-    const d = base.pos.map(() => new THREE.Vector3());
-    for (const [n, a] of set) for (const [i, x] of await loadTarget(n)) d[i]?.addScaledVector(x, a * k);
-    return d;
-  }));
   const weights = base.pos.map(() => new Map<BoneName, number>());
   for (const [b, list] of Object.entries(rig.weights)) { const t = mapBone(b); for (const [i, x] of list) weights[i]?.set(t, (weights[i]?.get(t) ?? 0) + x); }
   const verts: Vert[] = base.pos.map((p, i) => ({
-    p: V(p.x * k, (p.y - lo) * k + SOLE, p.z * k), n: new THREE.Vector3(), w: (weights[i]?.size ? weights[i] : new Map([['head', 1]])) as Vert['w'], uv: [0, 0], src: i, m: morphs.map((m) => m[i] as THREE.Vector3),
+    p: V(p.x * k, (p.y - lo) * k + SOLE, p.z * k), n: new THREE.Vector3(), w: (weights[i]?.size ? weights[i] : new Map([['head', 1]])) as Vert['w'], uv: [0, 0], src: i, b: new Map([[i, 1]]),
   }));
   const fan = (q: number[]) => q.slice(2).map((_, i) => [q[0], q[i + 1], q[i + 2]] as [number, number, number]);
   const tris = bodyF.flatMap((f) => fan(f.v));
@@ -154,13 +141,13 @@ export async function buildHuman(sex: Sex): Promise<Human> {
     const foot = legW(v) > 0.9 && along(v, 'shin', 'foot') > 1 - sockTop + 0.05;
     return top || low || foot || (kneeKeep(v) && knee(v) > 0.05);
   };
-  const skin = new PMesh(); const seen = new Map<string, number>(); const paintTris: SkinPaint['tris'] = [];
+  const skin = new PMesh(); const seen = new Map<string, number>(); const skinUv: [number, number][][] = [];
   for (const f of bodyF) {
     const uv = f.t.map((i) => base.uv[i] as [number, number]);
     for (const [a, b, c] of fan([0, 1, 2, 3].slice(0, f.v.length))) {
       const id = [a, b, c].map((i) => f.v[i] as number) as [number, number, number];
-      paintTris.push({ v: id, uv: [uv[a], uv[b], uv[c]] as SkinPaint['tris'][number]['uv'] });
       if (id.every((i) => covered(verts[i] as Vert))) continue;
+      skinUv.push([uv[a], uv[b], uv[c]] as [number, number][]);
       skin.t.push([a, b, c].map((i) => {
         const key = `${f.v[i]},${f.t[i]}`; let j = seen.get(key);
         if (j === undefined) { const v = cloneVert(verts[f.v[i] as number] as Vert); v.uv = uv[i] as [number, number]; j = skin.v.push(v) - 1; seen.set(key, j); }
@@ -170,32 +157,60 @@ export async function buildHuman(sex: Sex): Promise<Human> {
   }
 
   // ── 눈: 원본 안구에 시선 방향으로 홍채를 비춘다 ──
-  const eyes = new PMesh(); let eye = V(0, 0, 0); let eyeR = 0;
+  const eyes = new PMesh(); let eye = V(0, 0, 0);
   for (const s of ['l', 'r']) {
     const fs = base.groups.get(`helper-${s}-eye`) ?? []; const ids = [...new Set(fs.flatMap((f) => f.v))]; const box = new THREE.Box3().setFromPoints(ids.map((i) => (verts[i] as Vert).p));
     const c = box.getCenter(V(0, 0, 0)); const r = (box.max.x - box.min.x) / 2;
-    if (s === 'l') { eye = c; eyeR = r; }
+    if (s === 'l') eye = c;
     const m = PMesh.from(verts, fs.flatMap((f) => fan(f.v)), () => true).normals();
     m.each((v) => { v.uv = v.p.z < c.z ? [0.01, 0.01] : [0.5 + (v.p.x - c.x) / (2.1 * r), 0.5 - (v.p.y - c.y) / (2.1 * r)]; v.w = new Map([['head', 1]]); });
     eyes.merge(m);
-    for (const g of ['1', '2']) {
-      const l = PMesh.from(verts, (base.groups.get(`helper-${s}-eyelashes-${g}`) ?? []).flatMap((f) => fan(f.v)), () => true).normals();
-      l.each((v) => { v.uv = [0.5, 0.5]; v.w = new Map([['head', 1]]); }); eyes.merge(l);
-    }
   }
-  const lips = new Float32Array(verts.length);
-  for (const t of lipT) { let max = 0; for (const d of t.values()) max = Math.max(max, d.length()); for (const [i, d] of t) lips[i] = Math.max(lips[i] as number, d.length() / max); }
-
-  const hair = buildHair(sex, verts, tris, eye, joints);
+  // ── MakeHuman 의 머리카락, 눈썹, 속눈썹: 얼굴 정점에 붙어 얼굴형을 따라간다 ──
+  const fitted = async (kind: 'hair' | 'eyebrows' | 'eyelashes', name: string, uvAt = (u: [number, number]): [number, number] => u, lift = 0): Promise<PMesh> => {
+    const f = await loadFitted(kind, name); const m = new PMesh(); const map = new Map<string, number>();
+    const s = V(1, 1, 1); for (const c of f.scale) s[c.axis] = Math.abs((base.pos[c.a] as THREE.Vector3)[c.axis] - (base.pos[c.b] as THREE.Vector3)[c.axis]) / c.size;
+    const at = f.verts.map(({ bind, off }) => { const p = off.clone().multiply(s); for (const [i, x] of bind) p.addScaledVector(base.pos[i] as THREE.Vector3, x); return V(p.x * k, (p.y - lo) * k + SOLE, p.z * k + lift); });
+    for (const face of f.faces) for (const tri of fan(face.v.map((_, i) => i))) m.t.push(tri.map((c) => {
+      const vi = face.v[c] as number, ti = face.t[c] as number; const key = `${vi},${ti}`; let j = map.get(key);
+      if (j === undefined) { j = m.v.push({ p: (at[vi] as THREE.Vector3).clone(), n: new THREE.Vector3(), w: new Map([['head', 1]]), uv: uvAt(f.uv[ti] as [number, number]), src: vi, b: new Map(f.verts[vi]?.bind) }) - 1; map.set(key, j); }
+      return j;
+    }) as [number, number, number]);
+    // UV 이음매에서도 음영이 끊기지 않게 원래 정점 단위로 법선을 합친다
+    m.normals(); const sum = new Map<number, THREE.Vector3>(); for (const v of m.v) sum.set(v.src, (sum.get(v.src) ?? V(0, 0, 0)).add(v.n)); for (const v of m.v) v.n.copy(sum.get(v.src) as THREE.Vector3).normalize();
+    return m;
+  };
+  const face: Record<string, Part> = { lashes: { mesh: await fitted('eyelashes', sex === 'M' ? 'eyelashes04' : 'eyelashes01') } };
+  const hair = buildHair(M, verts, tris, eye);
+  if (!M) for (const n of Object.keys(hair)) { face[`bangs_${n}`] = { mesh: hair[n] as PMesh }; delete hair[n]; }
+  for (const n of MH_HAIR[sex]) hair[n] = await fitted('hair', n);
+  if (!M) {
+    const pony = hair.ponytail01 as PMesh; const knot = V(0, 1.835, -0.088);
+    // 같은 앞머리에 묶음만 다르게: 꼬리를 떼고 쪽머리를 붙인다
+    hair.updo = PMesh.from(pony.v, pony.t, (...t) => t.every((v) => v.p.z > -0.074 && v.p.y > 1.74 + Math.max(0, -v.p.z - 0.03)));
+    hair.knot = bun(knot, hair.updo);
+    pony.each((v) => { const x = Math.max(smooth(-0.062 - v.p.z, 0, 0.03), v.p.z < -0.03 ? smooth(1.76 - v.p.y, 0, 0.03) : 0); v.w = new Map<BoneName, number>([['tail', x], ['head', 1 - x]]); });
+    hair.braid01?.each((v) => { const x = 0.6 * smooth(1.7 - v.p.y, 0, 0.35); v.w = new Map<BoneName, number>([['tail', x], ['head', 1 - x]]); });
+    // 긴 생머리는 목덜미에서 모아 낮게 묶는다
+    hair.long01?.each((v) => {
+      const g = smooth(eye.y - 0.005 - v.p.y, 0, 0.1); const loose = 1 + 0.5 * smooth(eye.y - 0.14 - v.p.y, 0, 0.12); const back = -0.052 - 0.028 * smooth(eye.y - 0.1 - v.p.y, 0, 0.12);
+      v.p.x += (v.p.x * 0.2 * loose - v.p.x) * g; v.p.z += (back + (v.p.z - 0.02) * 0.16 * loose - v.p.z) * g;
+      const x = 0.7 * smooth(eye.y - 0.1 - v.p.y, 0, 0.3); v.w = new Map<BoneName, number>([['tail', x], ['head', 1 - x]]);
+    }).normals();
+    joints.tail.copy(knot);
+  }
+  // 눈썹 12종을 4x3 한 장에 모아 쓴다
+  for (let i = 0; i < 12; i++) face[`brow_${i}`] = { mesh: await fitted('eyebrows', `eyebrow${String(i + 1).padStart(3, '0')}`, ([u, v]) => [((i % 4) + u) / 4, (Math.floor(i / 4) + v) / 3], 0.0006) };
   return {
-    joints, paint: { verts, tris: paintTris, lips, eye, eyeR, joints },
+    joints, skinUv, shapes: await buildShapes(sex, verts.length, k, (i) => Math.min(1, (weights[i]?.get('head') ?? 0) + 0.5 * (weights[i]?.get('neck') ?? 0))),
     parts: {
-      skin: { mesh: skin, morphs: FACES.length }, eyes: { mesh: eyes, morphs: FACES.length }, jersey: { mesh: jerseyOut }, trim: { mesh: trim }, shorts: { mesh: shortsOut },
-      gear: { mesh: gear, color: (v) => GEAR[v.src] ?? [1, 1, 1] }, sleeve: { mesh: sleeveR }, pants: { mesh: pants }, ...Object.fromEntries(Object.entries(hair).map(([n, mesh]) => [`hair_${n}`, { mesh, morphs: FACES.length }])),
+      ...face,
+      skin: { mesh: skin }, eyes: { mesh: eyes }, jersey: { mesh: jerseyOut }, trim: { mesh: trim }, shorts: { mesh: shortsOut },
+      gear: { mesh: gear, color: (v) => GEAR[v.src] ?? [1, 1, 1] }, sleeve: { mesh: sleeveR }, pants: { mesh: pants }, ...Object.fromEntries(Object.entries(hair).map(([n, mesh]) => [`hair_${n}`, { mesh }])),
     },
   };
 }
-const tag = (m: PMesh, id: number): PMesh => m.each((v) => { v.src = id; });
+const tag = (m: PMesh, id: number): PMesh => m.each((v) => { v.src = id; v.uv = [id, 0]; });
 /** 보호대, 양말, 갑피, 밑창, 무늬, 끈 */
 const GEAR: Record<number, [number, number, number]> = { 1: [0.018, 0.02, 0.026], 2: [0.86, 0.87, 0.9], 3: [0.84, 0.86, 0.9], 4: [0.62, 0.25, 0.1], 5: [0.03, 0.06, 0.2], 6: [0.35, 0.37, 0.42], 7: [0.9, 0.9, 0.92] };
 
@@ -215,7 +230,7 @@ function shoe(verts: readonly Vert[], J: Joints, s: 'L' | 'R'): PMesh {
   let m = new PMesh(); const wt = new Map<BoneName, number>([[`foot${s}`, 1]]);
   const grid = (rows: number, cols: number, at: (u: number, a: number) => { p: THREE.Vector3; id: number }) => {
     const o = m.v.length;
-    for (let i = 0; i <= rows; i++) for (let j = 0; j <= cols; j++) { const q = at(i / rows, j / cols); m.v.push({ p: q.p, n: new THREE.Vector3(), w: wt, uv: [0, 0], src: q.id, m: [] }); }
+    for (let i = 0; i <= rows; i++) for (let j = 0; j <= cols; j++) { const q = at(i / rows, j / cols); m.v.push({ p: q.p, n: new THREE.Vector3(), w: wt, uv: [q.id, 0], src: q.id, b: NONE }); }
     for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) { const a = o + i * (cols + 1) + j, b = a + cols + 1; m.t.push([a, a + 1, b], [a + 1, b + 1, b]); }
   };
   const place = (u: number, x: number, y: number) => V(A.x, y, A.z).addScaledVector(dir, back + (front - back) * u).addScaledVector(side, x);
@@ -246,54 +261,50 @@ function orient(m: PMesh): PMesh {
 }
 
 // ───────────────────────── 머리카락 ─────────────────────────
-type Style = { len: (v: { top: number; front: number; side: number }) => number; clump: number; flow: (d: THREE.Vector3, top: number) => THREE.Vector3; cards: number; cardLen: number; cardLift: number; fringe: number };
-function buildHair(sex: Sex, verts: readonly Vert[], tris: PMesh['t'], eye: THREE.Vector3, J: Joints): Record<string, PMesh> {
+type Bind = Vert['b'];
+const NONE: Bind = new Map();
+type Style = { len: (v: { top: number; front: number; side: number }) => number; clump: number; flow: (d: THREE.Vector3, top: number) => THREE.Vector3; cards: number; cardLen: number; cardLift: number; fringe: number; /** 두피를 덮지 않고 앞머리만 만든다 */ bangs?: 'thin' | 'curtain' | 'wisps' };
+function buildHair(men: boolean, verts: readonly Vert[], tris: PMesh['t'], eye: THREE.Vector3): Record<string, PMesh> {
   const head = verts.filter((v) => (v.w.get('head') ?? 0) > 0.9 && v.src < 13380); const crownY = Math.max(...head.map((v) => v.p.y));
   const zs = head.filter((v) => v.p.y > eye.y).map((v) => v.p.z); const zc = (Math.min(...zs) + Math.max(...zs)) / 2 - 0.004; const rz = (Math.max(...zs) - Math.min(...zs)) / 2;
   const C = V(0, eye.y + 0.02, zc);
-  const line: [number, number][] = sex === 'M'
-    ? [[0, 0.068], [0.5, 0.068], [0.85, 0.05], [1.12, 0.012], [1.32, -0.018], [1.5, 0.026], [1.8, 0.024], [2.05, -0.03], [2.5, -0.062], [3.15, -0.07]]
-    : [[0, 0.063], [0.5, 0.06], [0.85, 0.04], [1.15, 0.012], [1.35, 0.004], [1.5, 0.026], [1.8, 0.024], [2.05, -0.022], [2.5, -0.045], [3.15, -0.05]];
+  const line: [number, number][] = [[0, 0.068], [0.5, 0.068], [0.85, 0.05], [1.12, 0.012], [1.32, -0.018], [1.5, 0.026], [1.8, 0.024], [2.05, -0.03], [2.5, -0.062], [3.15, -0.07]];
   const az = (p: THREE.Vector3) => Math.abs(Math.atan2(p.x, p.z - zc));
   const scalp = () => PMesh.from(verts, tris, (...t) => t.every((v) => (v.w.get('head') ?? 0) > 0.5 && v.p.y > eye.y - 0.09 && v.p.z < eye.z + 0.03))
     .clip((v) => v.p.y - (eye.y + lut(line, az(v.p)) + 0.0025 * noise(v.p.x * 260, v.p.z * 260, v.p.y * 90))).subdivide();
   const info = (p: THREE.Vector3) => ({ top: smooth(p.y, eye.y + 0.035, crownY - 0.02), front: smooth(p.z, zc, zc + rz), side: smooth(Math.abs(p.x), 0.04, 0.075) });
   const zig = (x: number) => { const f = Math.abs(((x % 2) + 2) % 2 - 1); return 0.02 + 0.44 * f; };
 
-  const styles: Record<string, Style> = sex === 'M' ? {
+  const only = { len: () => 0.004, clump: 0, flow: () => V(0, 0, 1), cards: 0, cardLen: 0, cardLift: 0, fringe: 0 };
+  const styles: Record<string, Style> = !men ? { thin: { ...only, bangs: 'thin' }, curtain: { ...only, bangs: 'curtain' }, wisps: { ...only, bangs: 'wisps' } } : {
     crop: { len: (i) => 0.0035 + 0.02 * i.top ** 1.3 + 0.007 * i.top * i.front, clump: 0.5, flow: (d) => V(d.x * 0.4, 0.35, 0.8), cards: 380, cardLen: 0.03, cardLift: 0.34, fringe: 0 },
     fringe: { len: (i) => 0.006 + 0.021 * i.top, clump: 0.45, flow: (d) => V(d.x * 0.7 + 0.12, -0.15, 0.85), cards: 330, cardLen: 0.056, cardLift: 0.32, fringe: 1 },
     swept: { len: (i) => 0.0045 + 0.027 * i.top + 0.008 * i.top * i.front, clump: 0.55, flow: () => V(-0.8, 0.1, 0.25), cards: 420, cardLen: 0.045, cardLift: 0.2, fringe: 0 },
     buzz: { len: (i) => 0.003 + 0.004 * i.top, clump: 0.12, flow: (d) => V(d.x * 0.5, -0.1, 0.9), cards: 520, cardLen: 0.012, cardLift: 0.25, fringe: 0 },
-  } : {
-    high: { len: (i) => 0.005 + 0.007 * i.top, clump: 0.3, flow: () => V(0, 0, 0), cards: 0, cardLen: 0.05, cardLift: 0.03, fringe: 0 },
-    low: { len: (i) => 0.006 + 0.008 * i.top, clump: 0.3, flow: () => V(0, 0, 0), cards: 0, cardLen: 0.06, cardLift: 0.03, fringe: 0 },
-    bun: { len: (i) => 0.005 + 0.007 * i.top, clump: 0.3, flow: () => V(0, 0, 0), cards: 0, cardLen: 0.05, cardLift: 0.03, fringe: 0 },
   };
   const out: Record<string, PMesh> = {};
-  const tieAt: Record<string, THREE.Vector3> = { high: V(0, crownY - 0.03, zc - rz * 0.86), low: V(0, eye.y - 0.012, zc - rz * 1.02), bun: V(0, crownY - 0.045, zc - rz * 0.9) };
   for (const [name, st] of Object.entries(styles)) {
-    const rng = new Rng(name.length * 97 + (sex === 'M' ? 3 : 5)); const tie = tieAt[name];
+    const rng = new Rng(name.length * 97 + 3);
     const cap = scalp(); const root = cap.v.map((v) => ({ p: v.p.clone(), n: v.n.clone() }));
     const edge = new Set(cap.topology().border.keys());
     cap.each((v, i) => {
-      const d = v.p.clone().sub(C); const inf = info(v.p); const L = st.len(inf);
-      let u: number, along: number;
-      if (tie) { const r = v.p.clone().sub(tie); const a = Math.atan2(r.x, r.y - r.z * 0.6); u = a * 9; along = r.length() * 3.6; } else { u = Math.atan2(d.x, d.z + 0.05) * 7; along = Math.acos(THREE.MathUtils.clamp(d.y / d.length(), -1, 1)) * 0.55; }
-      const ridge = 1 - Math.abs(noise(u * (tie ? 1.3 : 0.8), along * 2.2, name.length)) * 2 * st.clump - (tie ? 0 : 0.5 * st.clump * Math.max(0, noise(v.p.x * 60, v.p.z * 60, 7)));
-      const fl = tie ? V(0, 0, 0) : st.flow(d, inf.top);
+      const d = v.p.clone().sub(C); const inf = info(v.p); const L = st.len(inf) * (0.25 + 0.75 * smooth(v.p.y - eye.y - lut(line, az(v.p)), 0, 0.022));
+      const u = Math.atan2(d.x, d.z + 0.05) * 7, along = Math.acos(THREE.MathUtils.clamp(d.y / d.length(), -1, 1)) * 0.55;
+      const ridge = 1 - Math.abs(noise(u * 0.8, along * 2.2, name.length)) * 2 * st.clump - 0.5 * st.clump * Math.max(0, noise(v.p.x * 60, v.p.z * 60, 7));
+      const fl = st.flow(d, inf.top);
       const k = edge.has(i) ? 0.12 : 1;
       v.p.addScaledVector(v.n, 0.0012 + L * k * Math.max(0.25, ridge)).addScaledVector(fl.addScaledVector(v.n, -fl.dot(v.n)), L * 0.55 * k);
       v.uv = [zig(u / 3.2), edge.has(i) ? 0.995 : THREE.MathUtils.clamp(along, 0.02, 0.86)]; v.w = new Map([['head', 1]]);
     });
     cap.smooth(1, 0.25).normals();
-    const m = new PMesh().merge(cap);
+    const m = new PMesh(); if (!st.bangs) m.merge(cap);
+    const near = (p: THREE.Vector3): Bind => cap.v.reduce((a, v) => (v.p.distanceToSquared(p) < a.p.distanceToSquared(p) ? v : a)).b;
     /** 머리카락 다발 한 장. 두피 밖으로 밀어내며 휘어진다 */
-    const card = (p0: THREE.Vector3, n0: THREE.Vector3, dir: THREE.Vector3, len: number, width: number, lift: number, sag: number, morph: THREE.Vector3[], bone: BoneName, seg = 4) => {
+    const card = (p0: THREE.Vector3, n0: THREE.Vector3, dir: THREE.Vector3, len: number, width: number, lift: number, sag: number, morph: Bind, bone: BoneName, seg = 4) => {
       const p = p0.clone(); const d = dir.clone().normalize(); const o = m.v.length; const variant = Math.floor(rng.next() * 4);
       for (let i = 0; i <= seg; i++) {
         const t = i / seg; const across = d.clone().cross(n0).normalize(); const half = width * (1 - 0.55 * t * t) / 2;
-        for (const s of [-1, 1]) m.v.push({ p: p.clone().addScaledVector(across, s * half), n: n0.clone().addScaledVector(across, s * 0.35).normalize(), w: new Map([[bone, 1]]), uv: [0.5 + (variant + 0.06 + (s + 1) * 0.44) / 8, 0.03 + 0.94 * t], src: 0, m: morph });
+        for (const s of [-1, 1]) m.v.push({ p: p.clone().addScaledVector(across, s * half), n: n0.clone().addScaledVector(across, s * 0.35).normalize(), w: new Map([[bone, 1]]), uv: [0.5 + (variant + 0.06 + (s + 1) * 0.44) / 8, 0.03 + 0.94 * t], src: 0, b: morph });
         d.addScaledVector(n0, i === 0 ? lift : 0).add(V(0, -sag / seg, 0)).normalize();
         p.addScaledVector(d, len / seg);
         if (bone === 'head') { const e = p.clone().sub(C); const q = Math.hypot(e.x / 0.077, e.y / (crownY - C.y + 0.004), e.z / (rz + 0.004)); if (q < 1.06) p.copy(C).addScaledVector(e, 1.06 / q); }
@@ -302,47 +313,41 @@ function buildHair(sex: Sex, verts: readonly Vert[], tris: PMesh['t'], eye: THRE
     };
     for (let i = 0; i < st.cards; i++) {
       const k = Math.floor(rng.next() * cap.v.length); const c = cap.v[k] as Vert, r0 = root[k] as { p: THREE.Vector3; n: THREE.Vector3 }; const inf = info(r0.p);
-      if (!tie && name !== 'buzz' && (inf.top < 0.3 || rng.next() > inf.top * 1.2)) continue;
+      if ((name === 'crop' || name === 'swept') && inf.front > 0.72 && r0.p.y < eye.y + 0.1) continue; // 이마로 삐져나오는 다발
+      if (name !== 'buzz' && (inf.top < 0.3 || rng.next() > inf.top * 1.2)) continue;
       if (name === 'buzz' && az(r0.p) > 1.05 && az(r0.p) < 2.1 && inf.top < 0.2) continue;
-      if (tie && inf.top < 0.35) continue;
-      const d = r0.p.clone().sub(C); const f = tie ? tie.clone().sub(r0.p) : st.flow(d, inf.top).clone(); f.addScaledVector(r0.n, -f.dot(r0.n)).normalize().add(V(rng.gauss() * 0.14, rng.gauss() * 0.1, rng.gauss() * 0.14));
-      card(r0.p.clone().lerp(c.p, 0.9), r0.n, f, st.cardLen * rng.range(0.7, 1.25), rng.range(0.009, 0.017), st.cardLift * rng.range(0.6, 1.2), st.fringe * 1.1, c.m, 'head');
+      const d = r0.p.clone().sub(C); const f = st.flow(d, inf.top).clone(); f.addScaledVector(r0.n, -f.dot(r0.n)).normalize().add(V(rng.gauss() * 0.14, rng.gauss() * 0.1, rng.gauss() * 0.14));
+      card(r0.p.clone().lerp(c.p, 0.9), r0.n, f, st.cardLen * rng.range(0.7, 1.25), rng.range(0.009, 0.017), st.cardLift * rng.range(0.6, 1.2), st.fringe * 1.1, c.b, 'head');
     }
     if (st.fringe) for (let i = 0; i < 46; i++) {
       // 이마로 내려오는 앞머리
       const a = (i / 45 - 0.5) * 1.75 + rng.gauss() * 0.03; const p = V(Math.sin(a) * 0.066, eye.y + 0.083 + rng.next() * 0.02, zc + Math.cos(a) * (rz - 0.012));
-      const n = V(Math.sin(a), 0.35, Math.cos(a)).normalize(); card(p, n, V(Math.sin(a) * 0.5 + 0.12, 0.1, Math.cos(a)), rng.range(0.05, 0.068), 0.016, 0.1, 2.6, (cap.v[0] as Vert).m.map(() => V(0, 0, 0)), 'head', 5);
+      const n = V(Math.sin(a), 0.35, Math.cos(a)).normalize(); card(p, n, V(Math.sin(a) * 0.5 + 0.12, 0.1, Math.cos(a)), rng.range(0.05, 0.068), 0.016, 0.1, 2.6, near(p), 'head', 5);
     }
-    if (tie) {
-      const zero = (cap.v[0] as Vert).m.map(() => V(0, 0, 0)); const back = V(0, name === 'high' ? 0.35 : -0.25, -1).normalize();
-      ring(m, tie.clone().addScaledVector(back, 0.012), back, 0.015, 0.0065, zero);
-      if (name === 'bun') { const b = tie.clone().addScaledVector(back, 0.034); blob(m, b, 0.037, zero, 0.02); for (let i = 0; i < 40; i++) { const n = V(rng.gauss(), rng.gauss(), rng.gauss()).normalize(); card(b.clone().addScaledVector(n, 0.036), n, V(rng.gauss(), rng.gauss(), rng.gauss()).cross(n), 0.05, 0.014, 0, 0.3, zero, 'tail', 3); } } else {
-        const L = name === 'high' ? 0.25 : 0.2;
-        const path: THREE.Vector3[] = []; { const p = tie.clone(), d = back.clone(); for (let i = 0; i < 9; i++) { path.push(p.clone()); d.add(V(0, name === 'high' ? -0.42 : -0.3, 0)).normalize(); p.addScaledVector(d, L / 9); } }
-        tube(m, path, [0.013, 0.021, 0.026, 0.027, 0.025, 0.021, 0.016, 0.01, 0.002], zero);
-        for (let i = 0; i < 80; i++) { const a = rng.next() * Math.PI * 2; const k = Math.floor(rng.next() * 5); const c = path[k] as THREE.Vector3; const n = V(Math.sin(a), 0.1, Math.cos(a)).normalize(); const d = (path[k + 1] as THREE.Vector3).clone().sub(c).normalize(); card(c.clone().addScaledVector(n, [0.012, 0.019, 0.024, 0.025, 0.023][k] as number), n, d.addScaledVector(n, 0.1), L * rng.range(0.45, 0.62), 0.016, 0, 0.9 - k * 0.12, zero, 'tail', 5); }
-      }
+    if (st.bangs) {
+      const strand = (a: number, up: number, dir: THREE.Vector3, len: number, width: number, sag: number) => {
+        const p = V(Math.sin(a) * 0.069, eye.y + up, zc + Math.cos(a) * (rz - 0.006)); card(p, V(Math.sin(a), 0.3, Math.cos(a)).normalize(), dir, len, width, 0.12, sag, near(p), 'head', 6);
+      };
+      if (st.bangs === 'thin') for (let i = 0; i < 30; i++) { const a = (i / 29 - 0.5) * 1.8 + rng.gauss() * 0.03; strand(a, 0.078 + rng.next() * 0.014, V(Math.sin(a) * 0.5 + rng.gauss() * 0.12, 0, Math.cos(a)), rng.range(0.062, 0.088), 0.012, 2.5); }
+      if (st.bangs === 'curtain') for (const s of [-1, 1]) for (let i = 0; i < 24; i++) { const a = s * (0.04 + rng.next() * 0.75); strand(a, 0.082 + rng.next() * 0.012, V(s * 0.6, -0.05, 0.6), rng.range(0.08, 0.115), 0.013, 2.6); }
+      for (const s of [-1, 1]) for (let i = 0; i < 5; i++) strand(s * (1.05 + rng.next() * 0.25), 0.045 + rng.next() * 0.02, V(s * 0.12, -0.8, 0.3), rng.range(0.06, 0.1), 0.012, 2.6);
     }
     out[name] = m;
   }
-  J.tail.copy(sex === 'F' ? (tieAt.high as THREE.Vector3) : J.head);
   return out;
 }
-const push = (m: PMesh, p: THREE.Vector3, n: THREE.Vector3, uv: [number, number], morph: THREE.Vector3[]) => m.v.push({ p, n, w: new Map([['tail', 1]]), uv, src: 0, m: morph }) - 1;
-function tube(m: PMesh, path: THREE.Vector3[], r: number[], morph: THREE.Vector3[]): void {
-  const seg = 12; const o = m.v.length;
-  path.forEach((c, i) => {
-    const d = (path[Math.min(path.length - 1, i + 1)] as THREE.Vector3).clone().sub(path[Math.max(0, i - 1)] as THREE.Vector3).normalize(); const x = V(1, 0, 0), y = d.clone().cross(x).normalize();
-    for (let j = 0; j <= seg; j++) { const a = (j / seg) * Math.PI * 2; const n = x.clone().multiplyScalar(Math.cos(a)).addScaledVector(y, Math.sin(a)); push(m, c.clone().addScaledVector(n, (r[i] as number) * (1 + 0.12 * Math.sin(a * 5 + i))), n, [0.02 + 0.44 * Math.abs((j / seg) * 2 - 1), i / path.length], morph); }
-  });
-  for (let i = 0; i < path.length - 1; i++) for (let j = 0; j < seg; j++) { const a = o + i * (seg + 1) + j, b = a + seg + 1; m.t.push([a, a + 1, b], [a + 1, b + 1, b]); }
+const push = (m: PMesh, p: THREE.Vector3, n: THREE.Vector3, uv: [number, number], morph: Bind) => m.v.push({ p, n, w: new Map([['tail', 1]]), uv, src: 0, b: morph }) - 1;
+function bun(at: THREE.Vector3, cap: PMesh): PMesh {
+  const m = new PMesh(); const b = cap.v.reduce((a, v) => (v.p.distanceToSquared(at) < a.p.distanceToSquared(at) ? v : a)).b; const back = V(0, 0.35, -1).normalize();
+  ring(m, at.clone().addScaledVector(back, -0.012), back, 0.02, 0.008, b); blob(m, at.clone().addScaledVector(back, 0.014), 0.036, b, 0.02);
+  return m;
 }
-function blob(m: PMesh, c: THREE.Vector3, r: number, morph: THREE.Vector3[], bump: number): void {
+function blob(m: PMesh, c: THREE.Vector3, r: number, morph: Bind, bump: number): void {
   const o = m.v.length; const R = 10, S = 16;
   for (let i = 0; i <= R; i++) for (let j = 0; j <= S; j++) { const t = (i / R) * Math.PI, a = (j / S) * Math.PI * 2; const n = V(Math.sin(t) * Math.cos(a), Math.sin(t) * Math.sin(a), Math.cos(t)); push(m, c.clone().addScaledVector(n, r * (1 + bump * 5 * Math.sin(a * 3 + t * 5) * 0.5) * (i === 0 || i === R ? 0.92 : 1)), n, [0.02 + 0.44 * Math.abs((j / S) * 2 - 1), i / R], morph); }
   for (let i = 0; i < R; i++) for (let j = 0; j < S; j++) { const a = o + i * (S + 1) + j, b = a + S + 1; m.t.push([a, b, a + 1], [a + 1, b, b + 1]); }
 }
-function ring(m: PMesh, c: THREE.Vector3, axis: THREE.Vector3, R: number, r: number, morph: THREE.Vector3[]): void {
+function ring(m: PMesh, c: THREE.Vector3, axis: THREE.Vector3, R: number, r: number, morph: Bind): void {
   const o = m.v.length; const x = V(1, 0, 0), y = axis.clone().cross(x).normalize(); const S = 16, T = 8;
   for (let i = 0; i <= S; i++) for (let j = 0; j <= T; j++) { const a = (i / S) * Math.PI * 2, b = (j / T) * Math.PI * 2; const d = x.clone().multiplyScalar(Math.cos(a)).addScaledVector(y, Math.sin(a)); const n = d.clone().multiplyScalar(Math.cos(b)).addScaledVector(axis, Math.sin(b)); push(m, c.clone().addScaledVector(d, R).addScaledVector(n, r), n, [0.485, 0.5], morph); }
   for (let i = 0; i < S; i++) for (let j = 0; j < T; j++) { const a = o + i * (T + 1) + j, b = a + T + 1; m.t.push([a, a + 1, b], [a + 1, b + 1, b]); }

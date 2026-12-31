@@ -53,6 +53,7 @@ export function toMatchPlayer(card: PlayerCardDoc, level: number): MatchPlayer {
     number: card.jerseyNumber,
     position: card.position,
     heightCm: card.heightCm,
+    nationality: card.nationality,
     stats: grownStats(card.stats, level),
     traits: [...card.traits],
   };

@@ -5,7 +5,7 @@
 | 단계 | 구현한 기능 | 주요 파일 | 남은 것 |
 |---|---|---|---|
 | 1. 기반 | 모노레포, 인증(이메일·게스트), 보안 규칙, 화면 틀, 선수 데이터(V-리그 2026-27 등록 선수) | `package.json`, `firestore.rules`, `scripts/`, `apps/client/src/app/` | 운영 Firebase 연결 |
-| 2. 3D 코트와 조작 | 체육관과 관중, 심판, 실사 비율의 남녀 선수 모델과 애니메이션, 3인칭 카메라, 선수 전환, 공 물리 | `apps/client/src/game/`, `packages/shared/src/sim/` | 경기 중 터치 조작 |
+| 2. 3D 코트와 조작 | 체육관과 관중, 심판, 선수마다 얼굴·체형·머리가 다른 실사 비율의 남녀 모델과 애니메이션, 3인칭 카메라, 선수 전환, 공 물리 | `apps/client/src/game/`, `packages/shared/src/sim/` | 경기 중 터치 조작 |
 | 3. 경기 규칙 | 서브~블로킹, 로테이션, 세트, 교체, AI, 연습 경기 | `packages/shared/src/sim/{rules,match,ai}.ts` | 타임아웃, 비디오 판독 |
 | 4. 선수와 팀 | 영입, 스카우트, 수집, 상세, 레벨 성장, 시즌 카드, 라인업 | `apps/server/src/api.ts`, `packages/shared/src/domain/`, `apps/client/src/pages/` | 강화, 이적 시장 |
 | 5. 멀티플레이 | 방, 코드, 친구 초대, 1대1, AI 대전, 재접속, 몰수패, 지연 표시 | `apps/server/src/` | 2대2 이상, 서버 다중화 |

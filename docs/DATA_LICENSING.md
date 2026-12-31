@@ -10,8 +10,8 @@
 | 능력치 | 같은 부·포지션 안에서 정규리그 기록을 비교해 이 게임이 계산한 추정치. 출전이 적으면 평균 쪽으로 보정 |
 | 점프, 이동 속도, 반응 속도 | 공식 기록이 없어 키와 다른 기록으로 추정 |
 | 특성 | 기록에서 두드러지는 항목으로 정함. 클러치처럼 해당 기록이 없는 특성은 득점 기록으로 추정 |
-| 얼굴, 유니폼, 구단 색 | 이 게임용으로 만든 것. 얼굴과 머리 모양은 선수 번호로 무작위 결정되며 실제 선수와 무관. 로고와 실제 유니폼 디자인은 쓰지 않음 |
-| 3D 인체 | [MakeHuman](https://github.com/makehumancommunity/makehuman)의 CC0 메시와 변형 데이터를 `npm run model`로 가공. AGPL인 프로그램 코드는 쓰지 않음 |
+| 얼굴, 유니폼, 구단 색 | 이 게임용으로 만든 것. 얼굴, 체형, 머리 모양은 선수 번호로 무작위 결정되고(`apps/client/src/game/scene/look.ts`) 실제 선수와 무관. 피부색과 얼굴 바탕의 범위만 국적에 따라 다르며 개인의 실제 모습을 나타내지 않음. 로고와 실제 유니폼 디자인은 쓰지 않음 |
+| 3D 인체 | [MakeHuman](https://github.com/makehumancommunity/makehuman)의 CC0 메시와 변형 데이터, 공식 [시스템 자산 묶음](http://files.makehumancommunity.org/asset_packs/makehuman_system_assets/)의 CC0 피부·머리카락·눈썹·속눈썹을 `npm run model`로 가공. AGPL인 프로그램 코드는 쓰지 않음 |
 
 생년월일, 체중, 출신 학교, 사진은 저장하지 않습니다. 25-26 카드의 등번호는 현재 번호입니다.
 

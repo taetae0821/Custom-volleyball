@@ -12,7 +12,10 @@ import { emptyFrame } from '../game/types';
 
 const { cards, teams } = getCatalog();
 const keyOf = (c: PlayerCardDoc) => `${c.playerId}-${c.teamId}`;
-const jobs = [...new Map(cards.map((c) => [keyOf(c), c])).values()];
+const query = new URLSearchParams(location.search); const full = query.has('full'); const sex = query.get('sex'); const only = Number(query.get('n') ?? 0);
+let jobs = [...new Map(cards.map((c) => [keyOf(c), c])).values()].filter((c) => !sex || c.gender === sex);
+if (query.has('foreign')) jobs = jobs.filter((c) => c.nationality !== '한국');
+if (only) { const step = Math.max(1, Math.floor(jobs.length / only)); jobs = jobs.filter((_, i) => i % step === 0).slice(0, only); }
 const out = window as unknown as { portraitCount: number; savePortrait: (key: string, dataUrl: string) => Promise<void>; portraitsDone: boolean };
 out.portraitCount = jobs.length;
 let clock = 0;
@@ -29,6 +32,7 @@ function Shot({ card, onDone }: { card: PlayerCardDoc; onDone: () => void }) {
   useEffect(() => {
     const k = card.heightCm / 190;
     camera.position.set(0, 1.73 * k, 1.85 * k); camera.lookAt(0, 1.685 * k, 0);
+    if (full) { camera.position.set(0, 1.1, 7.2); camera.lookAt(0, 1.0, 0); }
     // 동작이 완전히 섞인 뒤의 한 장면을 찍는다
     for (let i = 0; i < 4; i++) advance((clock += 0.4));
     void out.savePortrait(keyOf(card), gl.domElement.toDataURL('image/webp', 0.86)).then(onDone);

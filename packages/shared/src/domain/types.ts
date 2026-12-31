@@ -187,6 +187,7 @@ export interface MatchPlayer {
   number: number;
   position: Position;
   heightCm: number;
+  nationality?: string;
   stats: Stats;
   traits: TraitId[];
 }
