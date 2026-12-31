@@ -1,5 +1,6 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Suspense, useEffect, useMemo, useRef, type RefObject } from 'react';
+import { PerformanceMonitor } from '@react-three/drei';
+import { Suspense, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import * as THREE from 'three';
 import { clamp, NET_HEIGHT } from '@cv/shared/sim';
 import { useMatch } from '../../store/match';
@@ -77,12 +78,15 @@ export function MatchScene({ source, inputRef }: { source: MatchSource; inputRef
   const frame = useRef<RenderFrame | null>(null);
   const { start } = source;
   const side = start.controllers[start.you]?.side ?? 0;
+  // 프레임이 떨어지는 컴퓨터에서는 해상도를 단계적으로 낮춘다
+  const [dpr, setDpr] = useState(1.75);
   const names = useMemo<[string, string]>(() => [start.teams[0].name, start.teams[1].name], [start]);
   const colors = useMemo<[string, string]>(() => [start.teams[0].color, start.teams[1].color], [start]);
   return (
-    <Canvas shadows dpr={[1, 1.75]} camera={{ fov: 52, near: 0.1, far: 90, position: [0, 6, side === 0 ? 15 : -15] }} gl={{ antialias: true, powerPreference: 'high-performance' }}>
+    <Canvas shadows dpr={[Math.min(dpr, 0.75), dpr]} camera={{ fov: 52, near: 0.1, far: 90, position: [0, 6, side === 0 ? 15 : -15] }} gl={{ antialias: true, powerPreference: 'high-performance' }}>
+      <PerformanceMonitor bounds={() => [42, 58]} flipflops={3} onDecline={() => setDpr((d) => Math.max(0.75, d - 0.35))} onFallback={() => setDpr((d) => Math.min(d, 1))} />
       <Driver source={source} frame={frame} input={inputRef} side={side} />
-      <Arena netHeight={NET_HEIGHT[start.gender]} names={names} colors={colors} />
+      <Arena side={side} netHeight={NET_HEIGHT[start.gender]} names={names} colors={colors} />
       <Suspense fallback={null}><Players teams={start.teams} gender={start.gender} frame={frame} /></Suspense>
       <Ball frame={frame} />
       <Markers frame={frame} input={inputRef} side={side} index={start.you} />

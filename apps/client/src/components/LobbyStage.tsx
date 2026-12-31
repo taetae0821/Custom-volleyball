@@ -3,6 +3,7 @@ import { Suspense, useMemo, useRef } from 'react';
 import type * as THREE from 'three';
 import { HOME_COLORS, toMatchPlayer, type Gender, type MatchTeam, type PlayerCardDoc } from '@cv/shared';
 import { Actor } from '../game/scene/Players';
+import { StageLights } from '../game/scene/lights';
 import { emptyFrame, type RenderFrame } from '../game/types';
 
 const SPOTS = [{ x: 0, z: 0.5, f: 0 }, { x: -1.15, z: -0.25, f: 0.28 }, { x: 1.15, z: -0.25, f: -0.28 }];
@@ -18,8 +19,8 @@ export default function LobbyStage({ cards, gender }: { cards: PlayerCardDoc[]; 
   const floor = useRef<THREE.Mesh>(null);
   return (
     <Canvas className="lobby-canvas" shadows dpr={[1, 1.5]} camera={{ fov: 32, position: [0, 1.5, 6.4] }}>
-      <hemisphereLight args={['#cfe0ff', '#8a6a58', 2]} />
-      <directionalLight position={[3, 5, 4]} intensity={2.6} castShadow shadow-mapSize={[1024, 1024]} />
+      <StageLights shadow={3} />
+      <directionalLight position={[1.5, 2.2, 6]} intensity={1.7} color="#fff1e2" />
       <directionalLight position={[-4, 3, -4]} intensity={2.2} color="#f5c542" />
       <mesh ref={floor} rotation={[-Math.PI / 2, 0, 0]} receiveShadow><circleGeometry args={[3.2, 64]} /><meshStandardMaterial color="#c9683a" roughness={0.5} /></mesh>
       <Suspense fallback={null}>{team.starters.map((p, i) => <Actor key={p.id} side={0} slot={i} who={p} team={team} gender={gender} frame={frame} />)}</Suspense>
