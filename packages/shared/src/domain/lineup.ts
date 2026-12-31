@@ -14,7 +14,7 @@ export interface LineupCheck {
 type CardLookup = (cardId: string) => Pick<PlayerCardDoc, 'position' | 'gender' | 'name' | 'playerId'> | undefined;
 
 /**
- * 라인업 검증. 클라이언트(즉시 안내), Cloud Functions(저장), 게임 서버(경기 시작)가 같은 함수를 쓴다.
+ * 라인업 검증. 클라이언트(즉시 안내)와 게임 서버(저장, 경기 시작)가 같은 함수를 쓴다.
  */
 export function validateLineup(input: LineupInput, lookup: CardLookup, owned?: ReadonlySet<string>): LineupCheck {
   const errors: string[] = [];

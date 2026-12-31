@@ -9,10 +9,14 @@ export class MemoryGateway implements DataGateway {
   readonly friends = new Set<string>();
   readonly noLineup = new Set<string>();
 
-  async verifyToken(token: string): Promise<Identity> {
+  async verifyUid(token: string): Promise<string> {
     const m = /^test:([\w-]+)$/.exec(token);
     if (!m?.[1]) throw new UserError('인증 실패');
-    return { uid: m[1], name: `감독-${m[1]}` };
+    return m[1];
+  }
+  async verifyToken(token: string): Promise<Identity> {
+    const uid = await this.verifyUid(token);
+    return { uid, name: `감독-${uid}` };
   }
   async loadTeam(uid: string, gender: Gender): Promise<LoadedTeam> {
     if (this.noLineup.has(uid)) throw new UserError('팀 편성을 먼저 저장하세요.');

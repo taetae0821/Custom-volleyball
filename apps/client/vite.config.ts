@@ -11,8 +11,9 @@ function checkProductionEnv(mode: string): void {
   if (projectId === '' || projectId.startsWith('demo-')) return;
   const missing = ['VITE_FIREBASE_API_KEY', 'VITE_FIREBASE_AUTH_DOMAIN', 'VITE_FIREBASE_APP_ID'].filter((k) => !env[k]);
   if (missing.length > 0) throw new Error(`운영 빌드에 필요한 값이 없습니다: ${missing.join(', ')}`);
-  // https 페이지에서는 ws:// 연결을 브라우저가 차단한다
-  if (!/^https:\/\/(?!localhost|127\.)/.test(env.VITE_GAME_SERVER_URL ?? '')) throw new Error('VITE_GAME_SERVER_URL 은 게임 서버의 https:// 주소여야 합니다.');
+  // 비어 있으면 화면을 제공하는 게임 서버를 쓴다. 다른 주소라면 https 여야 한다 (https 페이지에서는 ws:// 연결을 브라우저가 차단한다)
+  const server = env.VITE_GAME_SERVER_URL ?? '';
+  if (server !== '' && !/^https:\/\/(?!localhost|127\.)/.test(server)) throw new Error('VITE_GAME_SERVER_URL 은 게임 서버의 https:// 주소여야 합니다.');
 }
 
 export default defineConfig(({ command, mode }) => {

@@ -1,15 +1,26 @@
 import { randomUUID } from 'node:crypto';
+import type { AddressInfo } from 'node:net';
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
 import { connectAuthEmulator, getAuth, signInAnonymously } from 'firebase/auth';
 import { connectFirestoreEmulator, doc, getDoc, collection, getDocs, getFirestore, query, where, type Firestore } from 'firebase/firestore';
-import { connectFunctionsEmulator, getFunctions, httpsCallable } from 'firebase/functions';
 import { afterAll, beforeAll, describe, it } from 'vitest';
 import { getCatalog, SCOUT_PACKS, STARTING_COINS, type LineupDoc, type MatchDoc, type UserDoc, type UserPlayerDoc } from '@cv/shared';
+import { createApi } from '../../apps/server/src/api';
 import { FirebaseGateway } from '../../apps/server/src/gateway/firebase';
+import { startGameServer, type RunningServer } from '../../apps/server/src/server';
 import { seed } from '../../scripts/seed';
 
 const projectId = 'demo-volleyball';
 const apps: FirebaseApp[] = [];
+let server: RunningServer;
+const api = async <T>(token: string, name: string, data: unknown = {}): Promise<T> => {
+  const res = await fetch(`http://127.0.0.1:${(server.http.address() as AddressInfo).port}/api/${name}`, {
+    method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify(data),
+  });
+  const body = await res.json() as { data: T; error?: { message: string } };
+  if (body.error) throw new Error(body.error.message);
+  return body.data;
+};
 interface User { uid: string; db: Firestore; token: string; call: <T>(name: string, data?: unknown) => Promise<T> }
 async function newUser(profile = true): Promise<User> {
   const app = initializeApp({ projectId, apiKey: 'demo' }, randomUUID());
@@ -18,22 +29,29 @@ async function newUser(profile = true): Promise<User> {
   connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
   const db = getFirestore(app);
   connectFirestoreEmulator(db, '127.0.0.1', 8080);
-  const fn = getFunctions(app, 'asia-northeast3');
-  connectFunctionsEmulator(fn, '127.0.0.1', 5001);
   const { user } = await signInAnonymously(auth);
-  const call = async <T>(name: string, data: unknown = {}) => (await httpsCallable(fn, name)(data)).data as T;
+  const token = await user.getIdToken();
+  const call = <T>(name: string, data: unknown = {}) => api<T>(token, name, data);
   if (profile) await call('createProfile', { displayName: '테스트감독', gender: 'M' });
-  return { uid: user.uid, db, token: await user.getIdToken(), call };
+  return { uid: user.uid, db, token, call };
 }
 const me = async (u: User) => (await getDoc(doc(u.db, `users/${u.uid}`))).data() as UserDoc;
 const cardsOf = async (u: User) => (await getDocs(query(collection(u.db, 'user_players'), where('uid', '==', u.uid)))).docs.map((d) => d.data() as UserPlayerDoc);
 const lineup = async (u: User) => (await getDoc(doc(u.db, `lineups/${u.uid}_M`))).data() as LineupDoc;
 
-beforeAll(async () => { await seed(); });
-afterAll(async () => { await Promise.all(apps.map((a) => deleteApp(a))); });
+beforeAll(async () => {
+  await seed();
+  const gateway = new FirebaseGateway(projectId);
+  server = await startGameServer(0, { gateway, api: createApi(gateway.db), origins: ['*'], quiet: true });
+});
+afterAll(async () => { await server.close(); await Promise.all(apps.map((a) => deleteApp(a))); });
 
 // 테스트마다 새 익명 유저를 만들므로 서로 독립적이다
-describe.concurrent('Cloud Functions', () => {
+describe.concurrent('게임 서버 API', () => {
+  it('로그인하지 않았거나 토큰이 위조되면 거부한다', async ({ expect }) => {
+    await expect(api('forged', 'createProfile', { displayName: '침입자', gender: 'M' })).rejects.toThrow('로그인이 필요');
+  });
+
   it('프로필 생성은 한 번만 지급된다', async ({ expect }) => {
     const u = await newUser();
     await u.call('createProfile', { displayName: '다시시도', gender: 'M' });

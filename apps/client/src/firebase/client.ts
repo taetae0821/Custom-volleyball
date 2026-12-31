@@ -2,7 +2,6 @@ import { initializeApp } from 'firebase/app';
 import { connectAuthEmulator, getAuth } from 'firebase/auth';
 import { connectFirestoreEmulator, initializeFirestore, persistentLocalCache, persistentMultipleTabManager } from 'firebase/firestore';
 import { collection as liteCollection, connectFirestoreEmulator as connectLiteEmulator, doc as liteDoc, getDoc as getLiteDoc, getDocs as getLiteDocs, getFirestore as getLite } from 'firebase/firestore/lite';
-import { connectFunctionsEmulator, getFunctions, httpsCallable } from 'firebase/functions';
 import type { LineupInput } from '@cv/shared';
 
 const env = import.meta.env;
@@ -10,6 +9,8 @@ const projectId: string = env.VITE_FIREBASE_PROJECT_ID || (env.DEV ? 'demo-volle
 /** 운영 빌드에 Firebase 설정이 없으면 온라인 기능을 막고 연습 경기만 제공한다. */
 export const firebaseReady = projectId !== '';
 export const usingEmulator = projectId.startsWith('demo-');
+/** 게임 서버 주소. 운영에서 비워 두면 게임 서버가 이 페이지도 제공하는 것이므로 같은 주소를 쓴다 */
+export const serverUrl: string = (env.VITE_GAME_SERVER_URL || (env.DEV ? `http://${window.location.hostname}:8787` : window.location.origin)).replace(/\/$/, '');
 
 const app = initializeApp({
   apiKey: env.VITE_FIREBASE_API_KEY || 'demo', projectId: projectId || 'unconfigured',
@@ -20,14 +21,12 @@ export const auth = getAuth(app);
 export const db = initializeFirestore(app, usingEmulator ? {} : { localCache: persistentLocalCache({ tabManager: persistentMultipleTabManager() }) });
 // 실시간 스트림을 거치지 않는 REST 읽기 전용 인스턴스
 export const lite = getLite(app);
-const functions = getFunctions(app, 'asia-northeast3');
 if (usingEmulator) {
   // 같은 공유기의 다른 컴퓨터에서 접속하면 (npm run dev:lan) 페이지를 연 주소에 에뮬레이터도 있다
   const host = window.location.hostname === 'localhost' ? '127.0.0.1' : window.location.hostname;
   connectAuthEmulator(auth, `http://${host}:9099`, { disableWarnings: true });
   connectFirestoreEmulator(db, host, 8080);
   connectLiteEmulator(lite, host, 8080);
-  connectFunctionsEmulator(functions, host, 5001);
 }
 
 /** 실시간 구독과 별개로 서버의 현재 문서를 읽는다. 없으면 undefined */
@@ -39,9 +38,19 @@ let afterWrite: () => Promise<void> = async () => {};
 /** 서버 쓰기가 끝난 뒤 실행할 동작 (세션 스토어가 프로필/라인업을 다시 읽는다) */
 export const setAfterWrite = (fn: () => Promise<void>): void => { afterWrite = fn; };
 const call = <I, O>(name: string) => async (data: I): Promise<O> => {
-  const { data: out } = await httpsCallable<I, O>(functions, name)(data);
+  const token = await auth.currentUser?.getIdToken();
+  let res: Response;
+  let body: { data?: O; error?: { code: string; message: string } };
+  try {
+    res = await fetch(`${serverUrl}/api/${name}`, {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token ?? ''}` }, body: JSON.stringify(data),
+      signal: AbortSignal.timeout(20_000),
+    });
+    body = await res.json() as typeof body;
+  } catch { throw new Error('서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요.'); }
+  if (!res.ok || body.error) throw new Error(body.error?.message ?? '서버 오류가 발생했습니다.');
   await afterWrite();
-  return out;
+  return body.data as O;
 };
 export const api = {
   createProfile: call<{ displayName: string; gender: 'M' | 'F' }, { ok: true }>('createProfile'),
@@ -67,8 +76,6 @@ const MESSAGES: Record<string, string> = {
   'auth/wrong-password': '이메일 또는 비밀번호가 맞지 않습니다.',
   'auth/too-many-requests': '시도가 너무 많습니다. 잠시 후 다시 시도하세요.',
   'auth/network-request-failed': '인증 서버에 연결할 수 없습니다.',
-  'functions/internal': '서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요.',
-  'functions/unavailable': '서버에 연결할 수 없습니다. 잠시 후 다시 시도하세요.',
 };
 export function errorText(e: unknown): string {
   const code = typeof e === 'object' && e !== null && 'code' in e ? String(e.code) : '';

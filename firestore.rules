@@ -1,7 +1,7 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // 원칙: 클라이언트는 읽기만 한다. 모든 쓰기는 Cloud Functions / 게임 서버(Admin SDK)가 검증 후 수행한다.
+    // 원칙: 클라이언트는 읽기만 한다. 모든 쓰기는 게임 서버(Admin SDK)가 검증 후 수행한다.
     function signedIn() { return request.auth != null; }
     function owns(docId) { return signedIn() && docId.matches('^' + request.auth.uid + '_.*$'); }
 

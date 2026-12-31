@@ -1,7 +1,7 @@
 import { io, type Socket } from 'socket.io-client';
 import { create } from 'zustand';
 import type { Ack, ClientToServer, MatchEndPayload, RoomView, ServerToClient } from '@cv/shared';
-import { auth } from '../firebase/client';
+import { auth, serverUrl } from '../firebase/client';
 import { OnlineMatch } from '../game/onlineMatch';
 import { useMatch } from './match';
 import { refreshDocs } from './session';
@@ -18,16 +18,14 @@ interface OnlineStore {
 }
 export const useOnline = create<OnlineStore>(() => ({ link: 'offline', room: null, rtts: {}, result: null, error: null }));
 
-const url: string = import.meta.env.VITE_GAME_SERVER_URL || (import.meta.env.DEV ? `http://${window.location.hostname}:8787` : '');
 let socket: GameSocket | null = null;
 let go: (path: string) => void = () => {};
 export const setNavigator = (fn: (path: string) => void): void => { go = fn; };
 
 export function connect(): void {
   if (socket) return;
-  if (!url) { useOnline.setState({ error: '게임 서버 주소가 설정되지 않아 멀티플레이를 할 수 없습니다.' }); return; }
   useOnline.setState({ link: 'connecting', error: null });
-  const s: GameSocket = io(url, {
+  const s: GameSocket = io(serverUrl, {
     transports: ['websocket'], reconnectionDelay: 500, reconnectionDelayMax: 2000,
     // 회선이 막힌 동안 시작한 연결 시도는 응답 없이 멈춘다. 기본값 20초면 재접속 유예(45초)의 절반을 잃는다
     timeout: 7000,

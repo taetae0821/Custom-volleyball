@@ -7,5 +7,5 @@
     "esModuleInterop": true, "resolveJsonModule": true, "noEmit": true,
     "types": ["node", "vite/client"]
   },
-  "include": ["packages/*/src", "packages/*/test", "apps/*/src", "apps/*/test", "functions/src", "scripts/*.ts", "tests", "*.ts", "apps/client/vite.config.ts"]
+  "include": ["packages/*/src", "packages/*/test", "apps/*/src", "apps/*/test", "scripts/*.ts", "tests", "*.ts", "apps/client/vite.config.ts"]
 }

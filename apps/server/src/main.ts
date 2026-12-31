@@ -1,3 +1,4 @@
+import { createApi } from './api';
 import { FirebaseGateway } from './gateway/firebase';
 import { startGameServer } from './server';
 
@@ -17,7 +18,10 @@ if (projectId.startsWith('demo-')) {
   process.env.FIREBASE_AUTH_EMULATOR_HOST ??= '127.0.0.1:9099';
 }
 
-const server = await startGameServer(port, { gateway: new FirebaseGateway(projectId), origins });
+const gateway = new FirebaseGateway(projectId);
+const server = await startGameServer(port, {
+  gateway, origins, api: createApi(gateway.db), host: process.env.HOST || undefined, clientDir: process.env.CLIENT_DIR || undefined,
+});
 console.log(`[game] listening on :${port} (project ${projectId})`);
 
 for (const sig of ['SIGINT', 'SIGTERM'] as const) {

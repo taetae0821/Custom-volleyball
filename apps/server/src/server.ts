@@ -3,12 +3,18 @@ import { createServer, type Server as HttpServer } from 'node:http';
 import { Server } from 'socket.io';
 import { ROOM_CODE_CHARS, ROOM_CODE_LENGTH, sanitizeRoomSettings, type Ack } from '@cv/shared';
 import { DT, initPhysics } from '@cv/shared/sim';
+import type { Api } from './api';
 import { UserError, type DataGateway } from './gateway/types';
+import { createHttpHandler } from './http';
 import { Room, type GameServer, type GameSocket, type RoomHooks } from './room';
 
 export interface ServerOptions {
   gateway: DataGateway;
   origins: string[];
+  api?: Api;
+  clientDir?: string;
+  /** 받을 주소. 비우면 모든 네트워크에서 받는다 */
+  host?: string;
   graceMs?: number;
   lobbyGraceMs?: number;
   /** 테스트에서 경기 시간을 빨리 감기 위한 배속 */
@@ -36,15 +42,10 @@ export async function startGameServer(port: number, opts: ServerOptions): Promis
   const online = new Map<string, GameSocket>();
   const saving = new Set<Promise<unknown>>();
 
-  const http = createServer((req, res) => {
-    // Cloud Run 은 z 로 끝나는 경로(/healthz)를 예약해 두어 컨테이너까지 전달하지 않는다
-    if (req.url === '/health' || req.url === '/healthz') {
-      res.writeHead(200, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ ok: true, rooms: rooms.size, online: online.size }));
-      return;
-    }
-    res.writeHead(404).end();
-  });
+  const http = createServer(createHttpHandler({
+    gateway: opts.gateway, origins: opts.origins, api: opts.api, clientDir: opts.clientDir, log,
+    health: () => ({ ok: true, rooms: rooms.size, online: online.size }),
+  }));
   const io: GameServer = new Server(http, {
     cors: { origin: opts.origins }, maxHttpBufferSize: 16 * 1024, perMessageDeflate: false, pingInterval: 5000, pingTimeout: 5000,
   });
@@ -200,7 +201,7 @@ export async function startGameServer(port: number, opts: ServerOptions): Promis
     }
   }, 1000 / 120);
 
-  await new Promise<void>((resolve) => http.listen(port, resolve));
+  await new Promise<void>((resolve) => http.listen(port, opts.host, resolve));
   let closing: Promise<void> | null = null;
   return {
     http, io, rooms,

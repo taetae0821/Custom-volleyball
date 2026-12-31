@@ -3,10 +3,10 @@ import type { AddressInfo } from 'node:net';
 import { deleteApp, initializeApp, type FirebaseApp } from 'firebase/app';
 import { connectAuthEmulator, getAuth, signInAnonymously } from 'firebase/auth';
 import { collection, connectFirestoreEmulator, doc, getDoc, getDocs, getFirestore, query, where } from 'firebase/firestore';
-import { connectFunctionsEmulator, getFunctions, httpsCallable } from 'firebase/functions';
 import { io, type Socket } from 'socket.io-client';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { STARTING_COINS, type Ack, type ClientToServer, type LineupDoc, type MatchDoc, type MatchEndPayload, type MatchStartPayload, type RoomView, type ServerToClient, type TransactionDoc, type UserDoc, type UserPlayerDoc } from '@cv/shared';
+import { createApi } from '../../apps/server/src/api';
 import { FirebaseGateway } from '../../apps/server/src/gateway/firebase';
 import { startGameServer, type RunningServer } from '../../apps/server/src/server';
 import { seed } from '../../scripts/seed';
@@ -27,11 +27,12 @@ async function player(name: string) {
   connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true });
   const db = getFirestore(app);
   connectFirestoreEmulator(db, '127.0.0.1', 8080);
-  const fn = getFunctions(app, 'asia-northeast3');
-  connectFunctionsEmulator(fn, '127.0.0.1', 5001);
   const { user } = await signInAnonymously(auth);
-  await httpsCallable(fn, 'createProfile')({ displayName: name, gender: 'M' });
   const token = await user.getIdToken();
+  const res = await fetch(`http://127.0.0.1:${(server.http.address() as AddressInfo).port}/api/createProfile`, {
+    method: 'POST', headers: { authorization: `Bearer ${token}` }, body: JSON.stringify({ displayName: name, gender: 'M' }),
+  });
+  expect(res.status).toBe(200);
   const open = (): Client => {
     const c: Client = io(`http://127.0.0.1:${(server.http.address() as AddressInfo).port}`, { auth: { token }, transports: ['websocket'], forceNew: true });
     sockets.push(c);
@@ -43,7 +44,8 @@ async function player(name: string) {
 
 beforeAll(async () => {
   await seed();
-  server = await startGameServer(0, { gateway: new FirebaseGateway(projectId), origins: ['*'], quiet: true, speed: 60, graceMs: 20_000 });
+  const gateway = new FirebaseGateway(projectId);
+  server = await startGameServer(0, { gateway, api: createApi(gateway.db), origins: ['*'], quiet: true, speed: 60, graceMs: 20_000 });
 });
 afterAll(async () => { for (const s of sockets) s.disconnect(); await server.close(); await Promise.all(apps.map((a) => deleteApp(a))); });
 

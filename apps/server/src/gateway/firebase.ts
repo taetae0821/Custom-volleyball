@@ -8,7 +8,7 @@ import {
 import { UserError, type DataGateway, type Identity, type LoadedTeam } from './types';
 
 export class FirebaseGateway implements DataGateway {
-  private readonly db: Firestore;
+  readonly db: Firestore;
   private readonly auth: Auth;
   private readonly friendCache = new Map<string, number>();
   private readonly cardCache = new Map<string, PlayerCardDoc>();
@@ -21,11 +21,13 @@ export class FirebaseGateway implements DataGateway {
     this.auth = getAuth(app);
   }
 
+  async verifyUid(token: string): Promise<string> { return (await this.auth.verifyIdToken(token)).uid; }
+
   async verifyToken(token: string): Promise<Identity> {
-    const decoded = await this.auth.verifyIdToken(token);
-    const user = (await this.db.doc(`users/${decoded.uid}`).get()).data() as UserDoc | undefined;
+    const uid = await this.verifyUid(token);
+    const user = (await this.db.doc(`users/${uid}`).get()).data() as UserDoc | undefined;
     if (!user) throw new UserError('프로필이 없습니다. 먼저 감독 등록을 완료하세요.');
-    return { uid: decoded.uid, name: user.displayName };
+    return { uid, name: user.displayName };
   }
 
   private async cards(ids: string[]): Promise<void> {
