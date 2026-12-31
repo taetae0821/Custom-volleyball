@@ -1,6 +1,5 @@
 node_modules/
 dist/
-functions/lib/
 *.log
 .env
 .env.local
@@ -14,3 +13,4 @@ playwright-report/
 .DS_Store
 firebase-export-*/
 .firebase-lan.json
+.tools/

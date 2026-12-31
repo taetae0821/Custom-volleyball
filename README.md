@@ -18,7 +18,7 @@ npm run dev
 에뮬레이터, 가상 선수 데이터, 게임 서버, 클라이언트가 한 번에 준비됩니다. `Ctrl+C`로 모두 종료되며, 데이터는 `.emulator-data/`에 남습니다.
 
 혼자서 1대1을 시험하려면 일반 창과 시크릿 창에서 각각 게스트로 시작하세요.
-같은 공유기의 다른 컴퓨터와 시험하려면 `npm run dev:lan`을 실행하고 출력된 주소를 여세요. 인터넷으로 친구와 하려면 [배포](docs/DEPLOYMENT.md)가 필요합니다.
+같은 공유기의 다른 컴퓨터와 시험하려면 `npm run dev:lan`을 실행하고 출력된 주소를 여세요. 인터넷으로 친구와 하려면 [친구와 대전하기](docs/DEPLOYMENT.md)를 따라 준비한 뒤 `npm run play`를 실행하세요.
 
 ## 조작법
 
@@ -45,7 +45,7 @@ npm run dev
 |---|---|---|
 | `npm run typecheck` | 전체 타입 검사 | |
 | `npm test` | 규칙·경기·게임 서버·보간 테스트 | |
-| `npm run test:firebase` | 보안 규칙과 Cloud Functions | `npm run dev`를 끈 상태 |
+| `npm run test:firebase` | 보안 규칙, 게임 서버 API, 경기 저장 | `npm run dev`를 끈 상태 |
 | `npm run test:e2e` | 브라우저 전체 흐름 | `npm run dev` 실행 중, Chrome 설치 |
 | `npm run build` | 전체 프로덕션 빌드 | |
 
@@ -53,9 +53,8 @@ npm run dev
 
 ```text
 packages/shared   도메인 타입, 라인업·경제 규칙, 배구 시뮬레이션 (서버와 클라이언트가 함께 사용)
-apps/server       Socket.IO 게임 서버 (방, 경기 진행, 재접속)
+apps/server       게임 서버 (방, 경기 진행, 재접속, 가입·영입·라인업·친구 API)
 apps/client       React + React Three Fiber 클라이언트
-functions         Cloud Functions (가입, 영입, 라인업, 친구)
 scripts           개발 실행, 데이터 시드, 선수 3D 모델 생성
 tests             Firebase 테스트와 E2E 테스트
 ```
@@ -64,6 +63,6 @@ tests             Firebase 테스트와 E2E 테스트
 
 - [설계](docs/ARCHITECTURE.md)
 - [배구 규칙과 실제 규칙과의 차이](docs/RULES.md)
-- [배포와 친구 대전 시험](docs/DEPLOYMENT.md)
+- [친구와 인터넷으로 대전하기](docs/DEPLOYMENT.md)
 - [선수 데이터와 권리](docs/DATA_LICENSING.md)
 - [개발 단계별 현황](docs/STATUS.md)

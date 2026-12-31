@@ -7,7 +7,7 @@
 | 1. 기반 | 모노레포, 인증(이메일·게스트), 보안 규칙, 화면 틀, 가상 데이터 | `package.json`, `firestore.rules`, `scripts/`, `apps/client/src/app/` | 운영 Firebase 연결 |
 | 2. 3D 코트와 조작 | 코트, 관중석, 선수 모델과 애니메이션, 3인칭 카메라, 선수 전환, 공 물리 | `apps/client/src/game/`, `packages/shared/src/sim/` | 경기 중 터치 조작 |
 | 3. 경기 규칙 | 서브~블로킹, 로테이션, 세트, 교체, AI, 연습 경기 | `packages/shared/src/sim/{rules,match,ai}.ts` | 타임아웃, 비디오 판독 |
-| 4. 선수와 팀 | 영입, 스카우트, 수집, 상세, 레벨 성장, 시즌 카드, 라인업 | `functions/src/`, `packages/shared/src/domain/`, `apps/client/src/pages/` | 강화, 이적 시장 |
+| 4. 선수와 팀 | 영입, 스카우트, 수집, 상세, 레벨 성장, 시즌 카드, 라인업 | `apps/server/src/api.ts`, `packages/shared/src/domain/`, `apps/client/src/pages/` | 강화, 이적 시장 |
 | 5. 멀티플레이 | 방, 코드, 친구 초대, 1대1, AI 대전, 재접속, 몰수패, 지연 표시 | `apps/server/src/` | 2대2 이상, 서버 다중화 |
 | 6. 마무리 | 결과·보상, 전적, 반응형, 효과음, 테스트, 문서 | `tests/`, `docs/` | 실제 배포, 부하 테스트 |
 
@@ -16,9 +16,9 @@
 | 묶음 | 개수 |
 |---|---|
 | 규칙·경기·도메인 | 36 |
-| 게임 서버 (WSS 프록시 포함) | 15 |
+| 게임 서버 (WSS 프록시, HTTP API 포함) | 20 |
 | 네트워크 보간 | 3 |
-| 보안 규칙, Cloud Functions, 경기 저장 | 12 |
+| 보안 규칙, 게임 서버 API, 경기 저장 | 13 |
 | 브라우저 E2E | 4 |
 
 ## 알려진 제한
@@ -32,7 +32,7 @@
 
 ## 다음 단계
 
-1. [배포 절차](DEPLOYMENT.md)대로 배포하고 친구와 시험
+1. [절차](DEPLOYMENT.md)대로 준비하고 친구와 인터넷에서 시험
 2. 경기 중 터치 조작
 3. 2대2 방
 4. 카드 강화와 이적 시장
